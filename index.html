@@ -1,0 +1,421 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>INFIDRIVE // Endless Multiverse Highway</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --glass-bg: rgba(10, 12, 18, 0.48);
+      --glass-border: rgba(255, 255, 255, 0.09);
+      --accent: #7cf6ff;
+      --text-main: #f4f7ff;
+      --text-dim: rgba(244, 247, 255, 0.52);
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      user-select: none;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #06070c;
+      font-family: 'Space Grotesk', -apple-system, BlinkMacSystemFont, sans-serif;
+      color: var(--text-main);
+      -webkit-font-smoothing: antialiased;
+    }
+
+    #canvas-container {
+      position: fixed;
+      inset: 0;
+      z-index: 1;
+    }
+
+    #warp-flash {
+      position: fixed;
+      inset: 0;
+      z-index: 15;
+      pointer-events: none;
+      opacity: 0;
+      background: radial-gradient(circle at center, rgba(255,255,255,0.95) 0%, var(--accent) 45%, rgba(10,10,30,0.85) 100%);
+      mix-blend-mode: screen;
+      transition: opacity 0.12s ease-out;
+    }
+
+    #speed-lines {
+      position: fixed;
+      inset: 0;
+      z-index: 10;
+      pointer-events: none;
+      opacity: 0;
+      background:
+        repeating-conic-gradient(
+          from 0deg at 50% 50%,
+          rgba(255, 255, 255, 0.14) 0deg 0.45deg,
+          transparent 0.45deg 5.5deg
+        );
+      backdrop-filter: blur(4px);
+      -webkit-backdrop-filter: blur(4px);
+      -webkit-mask-image: radial-gradient(circle at center, transparent 48%, rgba(0,0,0,0.95) 95%);
+      mask-image: radial-gradient(circle at center, transparent 48%, rgba(0,0,0,0.95) 95%);
+      transition: opacity 0.16s ease-out;
+    }
+
+    /* Editorial Start Overlay — Spacebar Only */
+    #start-overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 30;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      background: radial-gradient(circle at 50% 48%, rgba(10, 12, 20, 0.35), rgba(5, 6, 10, 0.86));
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      transition: opacity 0.75s cubic-bezier(0.22, 1, 0.36, 1), visibility 0.75s ease, transform 0.75s cubic-bezier(0.22, 1, 0.36, 1);
+      text-align: center;
+      padding: 24px;
+    }
+
+    #start-overlay.hidden {
+      opacity: 0;
+      visibility: hidden;
+      transform: scale(1.06);
+      pointer-events: none;
+    }
+
+    .entry-ring {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 56px 64px;
+    }
+
+    .entry-ring::before,
+    .entry-ring::after {
+      content: '';
+      position: absolute;
+      inset: -18px;
+      border-radius: 50%;
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      pointer-events: none;
+      animation: orbitPulse 6s linear infinite;
+    }
+
+    .entry-ring::after {
+      inset: -42px;
+      border-color: rgba(255, 255, 255, 0.045);
+      animation-direction: reverse;
+      animation-duration: 9s;
+    }
+
+    @keyframes orbitPulse {
+      0% { transform: rotate(0deg) scale(0.98); opacity: 0.65; }
+      50% { transform: rotate(180deg) scale(1.02); opacity: 1; }
+      100% { transform: rotate(360deg) scale(0.98); opacity: 0.65; }
+    }
+
+    .logo-title {
+      font-size: clamp(2.8rem, 6.5vw, 5.2rem);
+      font-weight: 700;
+      letter-spacing: 0.28em;
+      text-indent: 0.28em;
+      text-transform: uppercase;
+      color: #ffffff;
+      margin-bottom: 10px;
+      text-shadow: 0 8px 40px rgba(0, 0, 0, 0.45);
+    }
+
+    .logo-sub {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.78rem;
+      letter-spacing: 0.34em;
+      text-indent: 0.34em;
+      text-transform: uppercase;
+      color: var(--text-dim);
+      margin-bottom: 44px;
+    }
+
+    .space-prompt {
+      display: inline-flex;
+      align-items: center;
+      gap: 14px;
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.8rem;
+      letter-spacing: 0.22em;
+      text-transform: uppercase;
+      color: rgba(255, 255, 255, 0.88);
+    }
+
+    .space-key {
+      padding: 8px 22px;
+      border: 1px solid rgba(255, 255, 255, 0.36);
+      border-radius: 6px;
+      background: rgba(255, 255, 255, 0.06);
+      color: #ffffff;
+      font-weight: 600;
+      box-shadow: 0 0 24px rgba(124, 246, 255, 0.14);
+      animation: keyBreath 2.6s ease-in-out infinite;
+    }
+
+    @keyframes keyBreath {
+      0%, 100% { border-color: rgba(255, 255, 255, 0.32); box-shadow: 0 0 20px rgba(124, 246, 255, 0.12); }
+      50% { border-color: var(--accent); box-shadow: 0 0 30px rgba(124, 246, 255, 0.32); }
+    }
+
+    /* Clean Typographic Dimension Toast */
+    #dimension-banner {
+      position: fixed;
+      top: 30px;
+      left: 50%;
+      transform: translateX(-50%) translateY(-8px);
+      z-index: 20;
+      font-size: 0.88rem;
+      font-weight: 500;
+      letter-spacing: 0.22em;
+      text-indent: 0.22em;
+      text-transform: uppercase;
+      color: rgba(255, 255, 255, 0.92);
+      text-shadow: 0 2px 18px rgba(0, 0, 0, 0.75);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.5s ease, transform 0.5s ease;
+      white-space: nowrap;
+    }
+
+    #dimension-banner.visible {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
+
+    /* Ultra-Clean Minimalist Telemetry & Radio HUD */
+    #hud {
+      position: fixed;
+      bottom: 24px;
+      right: 24px;
+      z-index: 20;
+      width: min(340px, calc(100vw - 32px));
+      padding: 15px 18px;
+      border-radius: 14px;
+      background: var(--glass-bg);
+      border: 1px solid var(--glass-border);
+      backdrop-filter: blur(22px);
+      -webkit-backdrop-filter: blur(22px);
+      box-shadow: 0 18px 44px rgba(0, 0, 0, 0.38);
+      transition: opacity 0.35s ease, transform 0.35s ease;
+    }
+
+    #hud.hud-hidden {
+      opacity: 0;
+      transform: translateY(14px);
+      pointer-events: none;
+    }
+
+    .hud-top {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 14px;
+      padding-bottom: 11px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    }
+
+    .dim-title {
+      font-size: 0.95rem;
+      font-weight: 600;
+      letter-spacing: 0.01em;
+      line-height: 1.25;
+      color: #ffffff;
+    }
+
+    .speed-box {
+      display: flex;
+      align-items: baseline;
+      gap: 4px;
+      flex-shrink: 0;
+    }
+
+    .speed-val {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 1.25rem;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+      line-height: 1;
+      color: var(--accent);
+    }
+
+    .speed-unit {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.62rem;
+      letter-spacing: 0.08em;
+      color: var(--text-dim);
+      text-transform: uppercase;
+    }
+
+    .radio-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding-top: 10px;
+    }
+
+    .radio-info {
+      min-width: 0;
+      flex: 1;
+    }
+
+    .radio-status {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.62rem;
+      font-weight: 500;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      color: var(--text-dim);
+      margin-bottom: 2px;
+    }
+
+    .live-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: #4ade80;
+      box-shadow: 0 0 8px #4ade80;
+      animation: livePulse 1.8s ease-in-out infinite;
+    }
+
+    .live-dot.tuning {
+      background: #fbbf24;
+      box-shadow: 0 0 8px #fbbf24;
+    }
+
+    .live-dot.fallback {
+      background: #60a5fa;
+      box-shadow: 0 0 8px #60a5fa;
+    }
+
+    @keyframes livePulse {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.35; }
+    }
+
+    .station-name {
+      font-size: 0.82rem;
+      font-weight: 500;
+      color: rgba(255, 255, 255, 0.9);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .hud-toggles {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-shrink: 0;
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.64rem;
+      font-weight: 500;
+      letter-spacing: 0.1em;
+    }
+
+    .toggle-label {
+      color: rgba(255, 255, 255, 0.28);
+      text-transform: uppercase;
+      transition: color 0.2s ease;
+    }
+
+    .toggle-label.active {
+      color: var(--accent);
+    }
+
+    .hud-hints {
+      margin-top: 11px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px 12px;
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.61rem;
+      letter-spacing: 0.06em;
+      line-height: 1.45;
+      color: rgba(244, 247, 255, 0.42);
+    }
+  </style>
+
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="canvas-container"></div>
+  <div id="speed-lines"></div>
+  <div id="warp-flash"></div>
+
+  <div id="dimension-banner">Orbital Chrome Hills</div>
+
+  <div id="start-overlay">
+    <div class="entry-ring">
+      <div class="logo-title">INFIDRIVE</div>
+      <div class="logo-sub">Endless Multiverse Highway</div>
+      <div class="space-prompt">
+        <span class="space-key">SPACE</span>
+        <span>WARP IN</span>
+      </div>
+    </div>
+  </div>
+
+  <div id="hud">
+    <div class="hud-top">
+      <div class="dim-title" id="hud-dim-title">Initializing...</div>
+      <div class="speed-box">
+        <span class="speed-val" id="hud-speed">0</span>
+        <span class="speed-unit">km/h</span>
+      </div>
+    </div>
+    <div class="radio-row">
+      <div class="radio-info">
+        <div class="radio-status">
+          <span class="live-dot tuning" id="radio-dot"></span>
+          <span id="radio-status-text">TUNING</span>
+        </div>
+        <div class="station-name" id="radio-station">Connecting to Multiverse FM...</div>
+      </div>
+      <div class="hud-toggles">
+        <span class="toggle-label" id="badge-auto">AUTO</span>
+        <span class="toggle-label" id="badge-mute">MUTE</span>
+      </div>
+    </div>
+    <div class="hud-hints">
+      <span>WASD DRIVE</span>
+      <span>SHIFT DRIFT</span>
+      <span>E AUTO</span>
+      <span>C CAM</span>
+      <span>SPACE WARP</span>
+      <span>[ ] RADIO</span>
+      <span>M MUTE</span>
+      <span>H HUD</span>
+    </div>
+  </div>
+
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>
