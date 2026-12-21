@@ -59,3 +59,28 @@ Touch controls appear automatically on coarse-pointer devices.
 - **Q** cycles quality: High (2x pixel ratio, bloom, 2048 shadows, grain),
   Med (1.5x, softer bloom, 1024 shadows), Low (1x, no bloom/shadows/grain).
   Defaults to Med on touch devices; choice persists in `localStorage`.
+
+## Roadside variety & biomes
+
+The roadside is procedurally generated so long chill drives don't repeat:
+
+- **Spectacles** (`src/spectacles.js`): 18 abstract forms (ring stacks,
+  helixes, crystal clusters, lantern trees, wave ribs, floating shards…)
+  × 5 finishes (matte / emissive / chrome / glass / wireframe) × dimension
+  palette roles × continuous scale/tilt/count/animation variation, seeded
+  per chunk. An anti-repetition window avoids recently-seen forms (legacy
+  assets included), and ~1 in 9 chunks rolls a rare event — giant ring,
+  floating island, pillar forest, ringed planet, twin arches.
+- **Biomes** (`src/landscape.js`): every dimension rolls a landscape —
+  grassland, sakura, desert, crystal, void, snowfield, ember, or neon —
+  biased by its DNA, so warp changes the whole biome: terrain gradient
+  vertex colours, instanced stylized trees (blob / pine / sakura /
+  crystal canopies with per-instance colours), wind-sway grass shader,
+  flower & light-dot fields, hills and far ridge silhouettes, anime
+  gradient banding in the sky, and drifting petals/pollen where it fits.
+- Dimension DNA biases both systems (wireframe worlds get wire rings and
+  helixes, toon/pastel worlds lean sakura, pitch-black worlds glow), and
+  the previous biome is penalised so consecutive warps change scenery.
+- Performance: shared unit geometries, a per-dimension material pool, and
+  instancing throughout (a handful of landscape draw calls per chunk).
+  **Q** quality also scales roadside density (High 100% / Med 75% / Low 50%).
