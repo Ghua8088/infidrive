@@ -29,6 +29,7 @@ Press **SPACE** (or tap) to warp in.
 | H | Toggle HUD |
 | P / Esc | Pause |
 | R | Restart run |
+| Q | Graphics quality (High / Med / Low) |
 
 Touch controls appear automatically on coarse-pointer devices.
 
@@ -42,3 +43,19 @@ Touch controls appear automatically on coarse-pointer devices.
   with **F** for a boost.
 - **Crashes** are forgiving: you lose speed, combo, and some nitro, but the
   drive never ends. This is still a vibe-drive, now with stakes.
+
+## Graphics
+
+- Post chain: HDR bloom (emissive curbs, lane lines, portal, taillights)
+  into a cinematic grade pass — vignette, film grain, speed/warp chromatic
+  aberration, and a per-dimension accent tint + saturation/exposure.
+- Image-based lighting (PMREM room environment) for clearcoat car paint,
+  chrome, and wet-road reflections; rain/drift-ice dimensions get a glossy
+  low-roughness road.
+- Sky shader: accent horizon glow band, procedural twinkling starfield in
+  dark/void dimensions, dithering against banding. Suns get additive halos.
+- Dark dimensions get a real headlight spotlight + volumetric cone,
+  accent underglow pool, nitro exhaust flames, and 3D speed streaks.
+- **Q** cycles quality: High (2x pixel ratio, bloom, 2048 shadows, grain),
+  Med (1.5x, softer bloom, 1024 shadows), Low (1x, no bloom/shadows/grain).
+  Defaults to Med on touch devices; choice persists in `localStorage`.

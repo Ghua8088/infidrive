@@ -47,7 +47,10 @@ export class MultiverseWorld {
       uTopColor: { value: new THREE.Color(0x0b1026) },
       uMidColor: { value: new THREE.Color(0x1b2749) },
       uHorizonColor: { value: new THREE.Color(0x283558) },
-      uBottomColor: { value: new THREE.Color(0x080a12) }
+      uBottomColor: { value: new THREE.Color(0x080a12) },
+      uGlowColor: { value: new THREE.Color(0x7cf6ff) },
+      uStarAmount: { value: 0.0 },
+      uTime: { value: 0 }
   };
 
     this.skyDome = new THREE.Mesh(
@@ -69,20 +72,41 @@ export class MultiverseWorld {
           uniform vec3 uMidColor;
           uniform vec3 uHorizonColor;
           uniform vec3 uBottomColor;
+          uniform vec3 uGlowColor;
+          uniform float uStarAmount;
+          uniform float uTime;
           varying vec3 vLocalPos;
+          float hash13(vec3 p) {
+            p = fract(p * 0.1031);
+            p += dot(p, p.zyx + 31.32);
+            return fract((p.x + p.y) * p.z);
+          }
           void main() {
-            float h = normalize(vLocalPos).y;
+            vec3 dir = normalize(vLocalPos);
+            float h = dir.y;
             vec3 col;
             if (h >= 0.0) {
               float t1 = smoothstep(0.0, 0.24, h);
               float t2 = smoothstep(0.20, 0.85, h);
               col = mix(uHorizonColor, uMidColor, t1);
               col = mix(col, uTopColor, t2);
-  } else {
+            } else {
               col = mix(uHorizonColor, uBottomColor, pow(clamp(-h, 0.0, 1.0), 0.72));
-  }
+            }
+            // Accent horizon glow band (neon rim where sky meets fog).
+            float band = exp(-abs(h) * 9.0);
+            col += uGlowColor * band * 0.22;
+            // Procedural starfield, denser toward zenith, gentle twinkle.
+            if (uStarAmount > 0.001 && h > 0.02) {
+              vec3 cell = floor(dir * 220.0);
+              float star = step(0.9975, hash13(cell));
+              float twinkle = 0.75 + 0.25 * sin(uTime * 2.0 + hash13(cell + 7.0) * 40.0);
+              col += vec3(0.9, 0.95, 1.0) * star * twinkle * uStarAmount * smoothstep(0.02, 0.35, h);
+            }
+            // Dither to kill gradient banding.
+            col += (hash13(vec3(gl_FragCoord.xy, 1.0)) - 0.5) / 255.0;
             gl_FragColor = vec4(col, 1.0);
-  }
+          }
         `
   })
     );
@@ -484,8 +508,9 @@ export class MultiverseWorld {
       roughnessMap: isWet ? this.wetAsphaltRoughnessMap : this.asphaltRoughnessMap,
       bumpMap: this.asphaltRoughnessMap,
       bumpScale: isWet ? 0.02 : 0.035,
-      roughness: isWet ? 0.32 : 0.88,
-      metalness: isWet ? 0.38 : 0.14
+      roughness: isWet ? 0.18 : 0.82,
+      metalness: isWet ? 0.55 : 0.18,
+      envMapIntensity: isWet ? 1.3 : 0.55
   });
 
     this.sharedMats.roadDeck = new THREE.MeshStandardMaterial({
@@ -499,17 +524,22 @@ export class MultiverseWorld {
     this.sharedMats.curb = new THREE.MeshStandardMaterial({
       color: p.roadLine,
       emissive: p.roadLine,
-      emissiveIntensity: 0.32,
+      emissiveIntensity: p.isDark ? 1.15 : 0.55,
       roughness: 0.45
   });
 
-    this.sharedMats.line = new THREE.MeshBasicMaterial({ color: p.roadLine });
+    // HDR-bright lane lines (>1) so bloom catches them in dark dimensions.
+    this.sharedMats.line = new THREE.MeshBasicMaterial({
+      color: p.roadLine.clone().multiplyScalar(p.isDark ? 1.5 : 1.12)
+  });
     this.sharedMats.prop = this.mutateMaterial(dna, 'prop');
     this.rockMat.color.copy(p.ground).lerp(p.accent, 0.28).lerp(p.fog, 0.16);
     this.rockMat.emissive.copy(p.accent);
     this.rockMat.emissiveIntensity = p.isDark ? 0.14 : 0.05;
     this.rockMat.wireframe = dna.shader === 'Glowing Wireframe';
     this.grassMat.color.copy(p.ground).lerp(p.accent, 0.18).multiplyScalar(1.22);
+    this.milepostMat.emissive.copy(p.roadLine);
+    this.milepostMat.emissiveIntensity = p.isDark ? 0.9 : 0.25;
     this.wobbleUniforms.uWobble.value = dna.shader === 'Liquid Vertex-Wobble' ? 1.0 : 0.0;
   }
 
@@ -1180,7 +1210,7 @@ export class MultiverseWorld {
 
     this.scene.background = p.fog;
     this.scene.fog.color.copy(p.fog);
-    this._baseFogDensity = dna.atmosphere === 'Dense Colored Fog' ? 0.0115 : 0.0038;
+    this._baseFogDensity = dna.atmosphere === 'Dense Colored Fog' ? 0.0105 : 0.0031;
     this.scene.fog.density = this._baseFogDensity;
 
     this.dimensionElapsed = 0;
@@ -1190,6 +1220,12 @@ export class MultiverseWorld {
     this.skyUniforms.uMidColor.value.copy(p.sky).lerp(p.fog, 0.45);
     this.skyUniforms.uHorizonColor.value.copy(p.fog);
     this.skyUniforms.uBottomColor.value.copy(p.ground).multiplyScalar(0.45);
+    this.skyUniforms.uGlowColor.value.copy(p.accent);
+    this.skyUniforms.uStarAmount.value =
+      dna.atmosphere === 'Deep Starfield Void' ? 1.0
+      : dna.lighting === 'Pitch Black + Car Headlights Only' ? 0.85
+      : p.isDark ? 0.55
+      : 0.0;
 
     const isRain = dna.atmosphere === 'Falling Rain Streaks';
     this.rainLines.visible = isRain;
@@ -1248,7 +1284,7 @@ export class MultiverseWorld {
       this._tmpColor.copy(p.roadLine).offsetHSL(hueShift * 1.4, 0, 0);
       this.sharedMats.curb.color.copy(this._tmpColor);
       this.sharedMats.curb.emissive.copy(this._tmpColor);
-      this.sharedMats.line.color.copy(this._tmpColor);
+      this.sharedMats.line.color.copy(this._tmpColor).multiplyScalar(p.isDark ? 1.5 : 1.12);
   }
 
     // Every 35 seconds in the same dimension, swap 1 prop in the 5-asset palette for upcoming chunks
@@ -1269,6 +1305,7 @@ export class MultiverseWorld {
     this.dimensionElapsed += dt;
     this.updateMicroEvolution(this.dimensionElapsed);
     this.wobbleUniforms.uTime.value = t;
+    this.skyUniforms.uTime.value = t;
     this.skyDome.position.copy(cameraPos);
 
     // Chunk Recycling
