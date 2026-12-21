@@ -21,6 +21,14 @@ const ui = {
   banner: document.getElementById('dimension-banner'),
   warpFlash: document.getElementById('warp-flash'),
   speedLines: document.getElementById('speed-lines'),
+  score: document.getElementById('hud-score'),
+  distance: document.getElementById('hud-distance'),
+  combo: document.getElementById('combo-val'),
+  best: document.getElementById('hud-best'),
+  nitroBar: document.getElementById('nitro-bar'),
+  nitroPct: document.getElementById('nitro-pct'),
+  toast: document.getElementById('event-toast'),
+  pauseOverlay: document.getElementById('pause-overlay'),
 
   setRadioState(state, text) {
     this.radioDot.className = 'live-dot';
@@ -34,6 +42,13 @@ const ui = {
       this.radioStatus.textContent = 'SYNTH PAD';
     }
     this.radioStation.textContent = text;
+  },
+
+  showToast(text) {
+    this.toast.textContent = text;
+    this.toast.classList.add('visible');
+    clearTimeout(this._toastTimer);
+    this._toastTimer = setTimeout(() => this.toast.classList.remove('visible'), 1400);
   },
 
   showDimensionBanner(title) {
@@ -365,6 +380,56 @@ let warpSwapped = false;
 let boostTimer = 0;
 let boostAmount = 0;
 
+// Game loop state: score, combo, nitro, forgiving crashes
+const game = {
+  score: 0,
+  distance: 0,
+  combo: 0,
+  comboTimer: 0,
+  nitro: 35,
+  best: Number(localStorage.getItem('infidrive.bestScore') || 0),
+  crashCooldown: 0,
+  driftBank: 0,
+  warps: 0
+};
+let paused = false;
+let touchNitro = false;
+
+function comboMultiplier() {
+  return Math.min(1 + game.combo * 0.5, 8);
+}
+
+function addScore(base, label) {
+  const pts = Math.round(base * comboMultiplier());
+  game.score += pts;
+  if (label) ui.showToast(`+${pts} ${label}  x${comboMultiplier().toFixed(1)}`);
+  return pts;
+}
+
+function bumpCombo() {
+  game.combo = Math.min(game.combo + 1, 14);
+  game.comboTimer = 4.5;
+}
+
+function restartRun() {
+  game.score = 0;
+  game.distance = 0;
+  game.combo = 0;
+  game.comboTimer = 0;
+  game.nitro = 35;
+  game.driftBank = 0;
+  carState.speed = Math.min(carState.speed, 24);
+  carState.laneOffset = 2.6;
+  carState.latVel = 0;
+  ui.showToast('RUN RESTARTED');
+}
+
+function setPaused(next) {
+  if (!gameStarted) return;
+  paused = next;
+  ui.pauseOverlay.classList.toggle('visible', paused);
+}
+
 function triggerWarp() {
   if (isWarping) return;
   isWarping = true;
@@ -428,7 +493,14 @@ window.addEventListener('keydown', (e) => {
   }
   keys[code] = true;
 
-  if (code === 'Space') {
+  if (code === 'KeyP' || code === 'Escape') {
+    setPaused(!paused);
+    return;
+  }
+  if (paused) return;
+  if (code === 'KeyR') {
+    restartRun();
+  } else if (code === 'Space') {
     e.preventDefault();
     triggerWarp();
   } else if (code === 'KeyE') {
@@ -456,6 +528,27 @@ window.addEventListener('keyup', (e) => {
   keys[e.code] = false;
 });
 
+ui.startOverlay.addEventListener('pointerdown', () => startExperience());
+
+document.querySelectorAll('.touch-btn').forEach((btn) => {
+  const press = (e) => {
+    e.preventDefault();
+    if (!gameStarted) { startExperience(); return; }
+    if (btn.dataset.key) keys[btn.dataset.key] = true;
+    if (btn.dataset.action === 'nitro') touchNitro = true;
+    if (btn.dataset.action === 'warp') triggerWarp();
+  };
+  const release = (e) => {
+    e.preventDefault();
+    if (btn.dataset.key) keys[btn.dataset.key] = false;
+    if (btn.dataset.action === 'nitro') touchNitro = false;
+  };
+  btn.addEventListener('pointerdown', press);
+  btn.addEventListener('pointerup', release);
+  btn.addEventListener('pointercancel', release);
+  btn.addEventListener('pointerleave', release);
+});
+
 window.addEventListener('resize', () => {
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
@@ -481,13 +574,16 @@ async function bootstrap() {
 
   function animate(now) {
     requestAnimationFrame(animate);
-    const dt = Math.min((now - lastTime) / 1000, 0.05);
+    const dt = paused ? 0 : Math.min((now - lastTime) / 1000, 0.05);
     lastTime = now;
     const t = now * 0.001;
 
     // 1. Physics Parameters + Radio Vibe Tempo Multiplier + Boost Gate
     if (boostTimer > 0) boostTimer = Math.max(0, boostTimer - dt);
-    boostAmount = THREE.MathUtils.lerp(boostAmount, boostTimer > 0 ? 34 : 0, dt * 5.0);
+    const nitroHeld = Boolean(keys['KeyF'] || touchNitro);
+    const nitroActive = gameStarted && !autodrive && nitroHeld && game.nitro > 0 && carState.speed > 8;
+    if (nitroActive) game.nitro = Math.max(0, game.nitro - 34 * dt);
+    boostAmount = THREE.MathUtils.lerp(boostAmount, (boostTimer > 0 || nitroActive) ? 34 : 0, dt * 5.0);
 
     const tempoMult = gameStarted ? radio.getVibeTempoMultiplier() : 1.0;
     let maxSpeed = 62 * tempoMult + boostAmount;
@@ -686,13 +782,61 @@ async function bootstrap() {
     driftGeo.attributes.position.needsUpdate = true;
     driftGeo.attributes.color.needsUpdate = true;
 
-    // Gentle non-punishing nudge if brushing oncoming traffic
+    // Traffic: near-miss rewards, forgiving crashes (combo loss, no game over)
+    if (game.crashCooldown > 0) game.crashCooldown -= dt;
     for (const tc of world.trafficCars) {
-      const dz = Math.abs(carState.z - tc.z);
+      const relZ = tc.z - carState.z;
+      const dz = Math.abs(relZ);
       const dx = Math.abs(carState.laneOffset - tc.laneOffset);
+      if (relZ < -60) tc.counted = false;
+      if (gameStarted && !tc.counted && tc.prevRelZ !== undefined && tc.prevRelZ < 0 && relZ >= 0) {
+        tc.counted = true;
+        if (dx >= 2.1 && dx < 4.4 && carState.speed > 25) {
+          bumpCombo();
+          game.nitro = Math.min(100, game.nitro + 18);
+          addScore(150, 'NEAR MISS');
+          soundFX.playStaticBurst(0.08);
+        }
+      }
+      tc.prevRelZ = relZ;
       if (dz < 3.6 && dx < 2.1) {
         const pushDir = carState.laneOffset >= tc.laneOffset ? 1 : -1;
         carState.laneOffset += pushDir * 12 * dt;
+        if (gameStarted && dx < 1.7 && carState.speed > 22 && game.crashCooldown <= 0) {
+          game.crashCooldown = 2.0;
+          carState.speed *= 0.45;
+          game.combo = 0;
+          game.comboTimer = 0;
+          game.nitro = Math.max(0, game.nitro - 20);
+          ui.showToast('CRASH — COMBO LOST');
+          soundFX.playStaticBurst(0.3);
+        }
+      }
+    }
+
+    // Score: distance, drift banking, combo decay
+    if (gameStarted && !paused) {
+      game.distance += carState.speed * dt;
+      game.score += carState.speed * dt * 0.6 * comboMultiplier() * (autodrive ? 0.25 : 1);
+      if (carState.driftFactor > 0.5 && carState.speed > 25 && !autodrive) {
+        game.driftBank += dt;
+        game.nitro = Math.min(100, game.nitro + 8 * dt);
+        game.score += 45 * dt * comboMultiplier();
+        if (game.driftBank >= 1.5) {
+          game.driftBank = 0;
+          bumpCombo();
+          addScore(100, 'DRIFT');
+        }
+      } else {
+        game.driftBank = Math.max(0, game.driftBank - dt);
+      }
+      if (game.comboTimer > 0) {
+        game.comboTimer -= dt;
+        if (game.comboTimer <= 0) game.combo = 0;
+      }
+      if (game.score > game.best) {
+        game.best = Math.floor(game.score);
+        localStorage.setItem('infidrive.bestScore', String(game.best));
       }
     }
 
@@ -704,6 +848,11 @@ async function bootstrap() {
         world.portalState.active = false;
         world.portalGroup.visible = false;
         boostTimer = 3.2;
+        if (gameStarted) {
+          bumpCombo();
+          game.nitro = Math.min(100, game.nitro + 25);
+          addScore(200, 'BOOST GATE');
+        }
         soundFX.playStaticBurst(0.18);
         world.spawnPortalAhead(carState.z);
       } else if (carState.z < world.portalState.z - 25) {
@@ -724,6 +873,12 @@ async function bootstrap() {
 
       if (progress >= 0.45 && !warpSwapped) {
         warpSwapped = true;
+        if (gameStarted) {
+          game.warps += 1;
+          bumpCombo();
+          game.nitro = Math.min(100, game.nitro + 15);
+          addScore(250, 'DIMENSION WARP');
+        }
         const nextDNA = dnaEngine.generateNext();
         applyDimension(nextDNA, false);
         carState.y = world.getRoadY(carState.z) + 0.16;
@@ -829,6 +984,12 @@ async function bootstrap() {
     tailGlowL.scale.set(glowScale, glowScale * 0.72, 1);
     tailGlowR.scale.set(glowScale, glowScale * 0.72, 1);
     ui.speed.textContent = Math.round(carState.speed * 2.8);
+    ui.score.textContent = Math.floor(game.score).toLocaleString();
+    ui.distance.textContent = `${(game.distance / 1000).toFixed(2)} km`;
+    ui.combo.textContent = `COMBO x${comboMultiplier().toFixed(1)}`;
+    ui.best.textContent = `BEST ${game.best.toLocaleString()}`;
+    ui.nitroBar.style.width = `${game.nitro.toFixed(0)}%`;
+    ui.nitroPct.textContent = `${Math.round(game.nitro)}%`;
     soundFX.updateEngine(carState.speed / 76);
 
     composer.render();

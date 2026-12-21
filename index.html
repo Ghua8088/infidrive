@@ -354,6 +354,28 @@
       line-height: 1.45;
       color: rgba(244, 247, 255, 0.42);
     }
+
+    /* Game-loop HUD: score / combo / nitro */
+    #score-hud { position:fixed; top:24px; left:24px; z-index:20; padding:14px 18px; border-radius:14px; background:var(--glass-bg); border:1px solid var(--glass-border); backdrop-filter:blur(22px); -webkit-backdrop-filter:blur(22px); box-shadow:0 18px 44px rgba(0,0,0,.38); min-width:190px; }
+    #score-hud .score-val { font-family:'JetBrains Mono',monospace; font-size:1.7rem; font-weight:600; line-height:1; color:#fff; font-variant-numeric:tabular-nums; }
+    #score-hud .score-label { font-family:'JetBrains Mono',monospace; font-size:.6rem; letter-spacing:.18em; color:var(--text-dim); text-transform:uppercase; margin-bottom:4px; }
+    #score-hud .score-meta { font-family:'JetBrains Mono',monospace; font-size:.68rem; color:var(--text-dim); margin-top:7px; display:flex; gap:12px; }
+    #combo-val { color:var(--accent); font-weight:600; }
+    #nitro-wrap { margin-top:10px; }
+    #nitro-bar-bg { height:7px; border-radius:99px; background:rgba(255,255,255,.12); overflow:hidden; }
+    #nitro-bar { height:100%; width:35%; border-radius:99px; background:linear-gradient(90deg,var(--accent),#fff); transition:width .12s linear; }
+    #nitro-label { font-family:'JetBrains Mono',monospace; font-size:.6rem; letter-spacing:.18em; color:var(--text-dim); text-transform:uppercase; margin-bottom:4px; display:flex; justify-content:space-between; }
+    #event-toast { position:fixed; top:18%; left:50%; transform:translateX(-50%) scale(.92); z-index:21; font-family:'JetBrains Mono',monospace; font-size:clamp(1rem,3vw,1.6rem); font-weight:600; letter-spacing:.14em; color:#fff; text-shadow:0 2px 24px rgba(0,0,0,.8),0 0 32px var(--accent); opacity:0; pointer-events:none; transition:opacity .18s ease,transform .18s ease; white-space:nowrap; }
+    #event-toast.visible { opacity:1; transform:translateX(-50%) scale(1); }
+    #pause-overlay { position:fixed; inset:0; z-index:40; display:none; flex-direction:column; align-items:center; justify-content:center; gap:14px; background:rgba(5,6,10,.72); backdrop-filter:blur(8px); text-align:center; }
+    #pause-overlay.visible { display:flex; }
+    #pause-overlay .pause-title { font-size:2.4rem; font-weight:700; letter-spacing:.3em; text-indent:.3em; }
+    #pause-overlay .pause-hint { font-family:'JetBrains Mono',monospace; font-size:.75rem; letter-spacing:.18em; color:var(--text-dim); text-transform:uppercase; line-height:2; }
+    #touch-controls { position:fixed; inset:auto 0 0 0; z-index:25; display:none; justify-content:space-between; padding:0 16px 96px; pointer-events:none; }
+    .touch-cluster { display:flex; gap:12px; pointer-events:auto; }
+    .touch-btn { width:64px; height:64px; border-radius:50%; border:1px solid var(--glass-border); background:var(--glass-bg); color:#fff; font-family:'JetBrains Mono',monospace; font-size:.62rem; letter-spacing:.08em; backdrop-filter:blur(16px); touch-action:none; }
+    .touch-btn:active { background:var(--accent); color:#061018; }
+    @media (pointer:coarse) { #touch-controls { display:flex; } #hud { bottom:176px; } }
   </style>
 
   <script type="importmap">
@@ -410,12 +432,42 @@
       <span>E AUTO</span>
       <span>C CAM</span>
       <span>SPACE WARP</span>
+      <span>F NITRO</span>
+      <span>P PAUSE</span>
+      <span>R RESTART</span>
       <span>[ ] RADIO</span>
       <span>M MUTE</span>
       <span>H HUD</span>
     </div>
   </div>
 
+
+  <div id="score-hud">
+    <div class="score-label">Score</div>
+    <div class="score-val" id="hud-score">0</div>
+    <div class="score-meta"><span id="hud-distance">0.00 km</span><span id="combo-val">COMBO x1</span><span id="hud-best">BEST 0</span></div>
+    <div id="nitro-wrap">
+      <div id="nitro-label"><span>Nitro [F]</span><span id="nitro-pct">35%</span></div>
+      <div id="nitro-bar-bg"><div id="nitro-bar"></div></div>
+    </div>
+  </div>
+  <div id="event-toast"></div>
+  <div id="pause-overlay">
+    <div class="pause-title">PAUSED</div>
+    <div class="pause-hint">P / Esc — resume<br>R — restart run<br>Near-miss + drift to earn nitro</div>
+  </div>
+  <div id="touch-controls">
+    <div class="touch-cluster">
+      <button class="touch-btn" data-key="ArrowLeft">LEFT</button>
+      <button class="touch-btn" data-key="ArrowRight">RIGHT</button>
+    </div>
+    <div class="touch-cluster">
+      <button class="touch-btn" data-key="ArrowDown">BRAKE</button>
+      <button class="touch-btn" data-action="nitro">NITRO</button>
+      <button class="touch-btn" data-action="warp">WARP</button>
+      <button class="touch-btn" data-key="ArrowUp">GAS</button>
+    </div>
+  </div>
   <script type="module" src="./src/main.js"></script>
 </body>
 </html>
