@@ -15,6 +15,8 @@ import {
   buildChevronSign,
   buildBillboard
 } from './landmarks.js';
+import { SpectacleFactory, mulberry32, hashSeed } from './spectacles.js';
+import { LandscapeSystem } from './landscape.js';
 
 export const CHUNK_LEN = 40;
 export const CHUNK_COUNT = 14;
@@ -50,6 +52,7 @@ export class MultiverseWorld {
       uBottomColor: { value: new THREE.Color(0x080a12) },
       uGlowColor: { value: new THREE.Color(0x7cf6ff) },
       uStarAmount: { value: 0.0 },
+      uBand: { value: 0.0 },
       uTime: { value: 0 }
   };
 
@@ -74,6 +77,7 @@ export class MultiverseWorld {
           uniform vec3 uBottomColor;
           uniform vec3 uGlowColor;
           uniform float uStarAmount;
+          uniform float uBand;
           uniform float uTime;
           varying vec3 vLocalPos;
           float hash13(vec3 p) {
@@ -102,6 +106,11 @@ export class MultiverseWorld {
               float star = step(0.9975, hash13(cell));
               float twinkle = 0.75 + 0.25 * sin(uTime * 2.0 + hash13(cell + 7.0) * 40.0);
               col += vec3(0.9, 0.95, 1.0) * star * twinkle * uStarAmount * smoothstep(0.02, 0.35, h);
+            }
+            // Anime/toon gradient banding (uBand 0 = smooth).
+            if (uBand > 0.001) {
+              vec3 banded = floor(col * 7.0) / 7.0;
+              col = mix(col, banded, uBand);
             }
             // Dither to kill gradient banding.
             col += (hash13(vec3(gl_FragCoord.xy, 1.0)) - 0.5) / 255.0;
@@ -138,6 +147,11 @@ export class MultiverseWorld {
     this.rockGeo = new THREE.DodecahedronGeometry(0.65, 0);
     this.rockMat = new THREE.MeshStandardMaterial({ color: 0x5f6675, flatShading: true, roughness: 0.9 });
 
+    // Procedural roadside spectacles + anime biome landscape.
+    this.spectacles = new SpectacleFactory();
+    this.landscape = new LandscapeSystem(this.wobbleUniforms.uTime);
+    this.propDensityScale = 1.0; // Q quality toggle scales prop counts
+
     // Shared Bridge / Viaduct geometries & material (when road rises above terrain)
     this.bridgeWingGeo = new THREE.BoxGeometry(2.6, 0.75, CHUNK_LEN, 1, 1, ROAD_SEG_Z);
     this.bridgePierGeo = new THREE.BoxGeometry(1.4, 1.0, 1.8);
@@ -145,63 +159,6 @@ export class MultiverseWorld {
     this.bridgePostGeo = new THREE.BoxGeometry(0.18, 1.05, 0.18);
     this.bridgeRailGeo = new THREE.BoxGeometry(0.14, 0.14, CHUNK_LEN);
     this.bridgeMat = new THREE.MeshStandardMaterial({ color: 0x262d3d, roughness: 0.6, metalness: 0.4 });
-
-    // Zero-lag GPU wind-swaying grass tuft geometry & material (InstancedMesh per chunk)
-    const gPlane1 = new THREE.PlaneGeometry(0.7, 0.75, 1, 2);
-    gPlane1.translate(0, 0.375, 0);
-    const gPlane2 = gPlane1.clone();
-    gPlane2.rotateY(Math.PI / 3);
-    const gPlane3 = gPlane1.clone();
-    gPlane3.rotateY(-Math.PI / 3);
-
-    // Merge 3 crossed planes into one lightweight tuft BufferGeometry
-    const p1 = gPlane1.attributes.position.array;
-    const p2 = gPlane2.attributes.position.array;
-    const p3 = gPlane3.attributes.position.array;
-    const mergedPos = new Float32Array(p1.length + p2.length + p3.length);
-    mergedPos.set(p1, 0);
-    mergedPos.set(p2, p1.length);
-    mergedPos.set(p3, p1.length + p2.length);
-
-    const n1 = gPlane1.attributes.normal.array;
-    const n2 = gPlane2.attributes.normal.array;
-    const n3 = gPlane3.attributes.normal.array;
-    const mergedNorm = new Float32Array(n1.length + n2.length + n3.length);
-    mergedNorm.set(n1, 0);
-    mergedNorm.set(n2, n1.length);
-    mergedNorm.set(n3, n1.length + n2.length);
-
-    const i1 = Array.from(gPlane1.index.array);
-    const vCount = gPlane1.attributes.position.count;
-    const mergedIdx = [
-      ...i1,
-      ...i1.map((v) => v + vCount),
-      ...i1.map((v) => v + vCount * 2)
-    ];
-
-    this.grassGeo = new THREE.BufferGeometry();
-    this.grassGeo.setAttribute('position', new THREE.BufferAttribute(mergedPos, 3));
-    this.grassGeo.setAttribute('normal', new THREE.BufferAttribute(mergedNorm, 3));
-    this.grassGeo.setIndex(mergedIdx);
-
-    this.grassMat = new THREE.MeshStandardMaterial({
-      color: 0x5c9e47,
-      roughness: 0.85,
-      metalness: 0.02,
-      side: THREE.DoubleSide
-    });
-    this.grassMat.onBeforeCompile = (shader) => {
-      shader.uniforms.uTime = this.wobbleUniforms.uTime;
-      shader.vertexShader = `uniform float uTime;\n` + shader.vertexShader;
-      shader.vertexShader = shader.vertexShader.replace(
-        '#include <begin_vertex>',
-        `#include <begin_vertex>
-         vec4 instPos = instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);
-         float sway = sin(uTime * 2.2 + instPos.x * 0.35 + instPos.z * 0.25) * 0.16;
-         transformed.x += sway * max(0.0, transformed.y);
-         transformed.z += sway * 0.5 * max(0.0, transformed.y);`
-      );
-    };
 
     // Reusable raycaster & normal helpers for exact mesh-surface prop grounding
     this._raycaster = new THREE.Raycaster();
@@ -423,21 +380,23 @@ export class MultiverseWorld {
       : p.ground.clone().lerp(p.accent, 0.5).lerp(p.fog, 0.12);
 
     if (role === 'ground') {
+      // White base: biome gradient (landscape.js) is baked into vertex colours.
       if (dna.shader === 'Glowing Wireframe') {
         return new THREE.MeshBasicMaterial({
-          color: p.ground,
-          wireframe: true
+          color: 0xffffff,
+          wireframe: true,
+          vertexColors: true
   });
   }
       if (dna.shader === 'Toon/Cel-Shaded') {
         return new THREE.MeshToonMaterial({
-          color: p.ground,
+          color: 0xffffff,
           map: this.terrainTexture,
           vertexColors: true
   });
   }
       return new THREE.MeshStandardMaterial({
-        color: p.ground,
+        color: 0xffffff,
         map: this.terrainTexture,
         bumpMap: this.terrainBumpMap,
         bumpScale: 0.38,
@@ -537,10 +496,22 @@ export class MultiverseWorld {
     this.rockMat.emissive.copy(p.accent);
     this.rockMat.emissiveIntensity = p.isDark ? 0.14 : 0.05;
     this.rockMat.wireframe = dna.shader === 'Glowing Wireframe';
-    this.grassMat.color.copy(p.ground).lerp(p.accent, 0.18).multiplyScalar(1.22);
     this.milepostMat.emissive.copy(p.roadLine);
     this.milepostMat.emissiveIntensity = p.isDark ? 0.9 : 0.25;
     this.wobbleUniforms.uWobble.value = dna.shader === 'Liquid Vertex-Wobble' ? 1.0 : 0.0;
+    // Biome first (spectacle bias depends on it), then spectacle pool.
+    const biome = this.landscape.setDimension(dna);
+    this.spectacles.setDimension(dna, biome);
+    // Anime gradient banding strongest in toon/pastel/sakura/grassland.
+    this.skyUniforms.uBand.value =
+      dna.shader === 'Toon/Cel-Shaded' || dna.palette.mood === 'Pastel' ||
+      biome === 'sakura' || biome === 'grassland' ? 0.55 : 0.12;
+    // Drifting petals in sakura, pollen motes in grassland.
+    if (biome === 'sakura' || biome === 'grassland') {
+      this.particles.visible = true;
+      this.particleMat.color.setHex(biome === 'sakura' ? 0xffb7d5 : 0xfff3b0);
+      this.particleMat.size = 0.8;
+    }
   }
 
   initChunks(baseAssets, dna) {
@@ -615,12 +586,12 @@ export class MultiverseWorld {
       store.push({ key: 'antiqueCamera', minOffset: ROAD_HALF_WIDTH + 14, maxSpread: 50, minScale: 0.9, maxScale: 1.35, footprint: 1.8 });
     }
 
-    // Fisher-Yates shuffle and pick 7 random assets from the store for this dimension
+    // Fisher-Yates shuffle and pick 9 random assets from the store for this dimension
     for (let i = store.length - 1; i > 0; i--) {
       const j = Math.floor(Math.random() * (i + 1));
       [store[i], store[j]] = [store[j], store[i]];
     }
-    this.dimensionAssets = store.slice(0, 7);
+    this.dimensionAssets = store.slice(0, 9);
   }
 
   createChunk(chunkIndex) {
@@ -746,12 +717,13 @@ export class MultiverseWorld {
       tPos.setZ(i, lz);
       tPos.setY(i, wy);
 
-      // Subtle height & shoulder vertex shading
+      // Biome gradient + height/shoulder shading in vertex colours
       const dist = Math.abs(lx);
       const shoulder = smoothstep(ROAD_HALF_WIDTH, ROAD_HALF_WIDTH + 6, dist);
       const heightShade = THREE.MathUtils.clamp(0.84 + (wy - ry) * 0.015, 0.58, 1.18);
       const shade = (0.65 + 0.35 * shoulder) * heightShade;
-      tCol.setXYZ(i, shade, shade, shade);
+      const vc = this.landscape.terrainColor(lx, wy - ry, wx, wz, shade, this._tmpColor);
+      tCol.setXYZ(i, vc.r, vc.g, vc.b);
   }
     tPos.needsUpdate = true;
     tCol.needsUpdate = true;
@@ -836,7 +808,13 @@ export class MultiverseWorld {
   }
 
     // 6. Grounded Scenery Props, Groves, Abstract Sculptures & Roadside Pylons
-    while (props.children.length > 0) props.remove(props.children[0]);
+    while (props.children.length > 0) {
+      const old = props.children[0];
+      old.traverse((child) => {
+        if (child.isInstancedMesh) child.dispose();
+      });
+      props.remove(old);
+    }
     if (!this.baseAssets) return;
 
     const applyPropMaterials = (clone) => {
@@ -878,26 +856,66 @@ export class MultiverseWorld {
   }
 
     const density = this.activeDNA.density || 'Balanced';
-    let propCount = density === 'Sparse' ? 4 : (density === 'Dense' ? 24 : 12);
+    let propCount = density === 'Sparse' ? 5 : (density === 'Dense' ? 24 : 13);
     if (this.activeDNA.terrain === 'Endless Salt-Flat') {
-      propCount = Math.max(3, Math.round(propCount * 0.6));
+      propCount = Math.max(3, Math.round(propCount * 0.65));
     }
+    propCount = Math.max(3, Math.round(propCount * this.propDensityScale));
     const palette = this.dimensionAssets.length > 0 ? this.dimensionAssets : [
       { key: 'tree', minOffset: ROAD_HALF_WIDTH + 7, maxSpread: 55, minScale: 0.9, maxScale: 1.45 }
     ];
 
+    // Seeded per chunk+dimension: stable within a populate, fresh on recycle.
+    const rng = mulberry32(hashSeed(index, this.activeDNA.id, 42));
+    const chunkUsedForms = new Set();
+
     for (let i = 0; i < propCount; i++) {
-      const side = (i % 2 === 0 ? 1 : -1);
-      const lz = CHUNK_LEN * 0.5 - (i + 0.5) * (CHUNK_LEN / propCount);
+      const side = rng() < 0.5 ? -1 : 1;
+      const slot = CHUNK_LEN / propCount;
+      const lz = CHUNK_LEN * 0.5 - (i + 0.5) * slot + (rng() - 0.5) * slot * 0.85;
       const wz = chunkCenterZ + lz;
-
-      const hash = Math.abs(index * 31 + i * 53);
-      const picked = palette[Math.floor(Math.random() * palette.length)];
-      const source = this.baseAssets[picked.key] || this.baseAssets.tree;
-      const baseScale = picked.minScale + ((hash % 100) / 100) * (picked.maxScale - picked.minScale);
-
-      const offset = picked.minOffset + (hash % picked.maxSpread);
       const roadCenterX = this.getRoadX(wz);
+
+      // ~58% procedural spectacles (combinatorial forms), rest legacy assets.
+      if (rng() < 0.58) {
+        const spectacle = this.spectacles.build(rng, chunkUsedForms);
+        chunkUsedForms.add(spectacle.userData.archetype);
+        const fp = spectacle.userData.footprint || 2;
+        const minOff = ROAD_HALF_WIDTH + 5.5 + fp * 0.55;
+        const offset = minOff + Math.pow(rng(), 1.3) * 52;
+        const wx = roadCenterX + side * offset;
+        const hit = this.raycastTerrain(tMesh, wx, wz);
+        if (!hit || hit.normalY < 0.82) continue;
+        if (fp > 2.8) {
+          let ok = true;
+          for (const [cx, cz] of [[wx + fp, wz], [wx - fp, wz], [wx, wz + fp], [wx, wz - fp]]) {
+            const ch = this.raycastTerrain(tMesh, cx, cz);
+            if (!ch || ch.normalY < 0.8 || Math.abs(ch.y - hit.y) > 2.4) { ok = false; break; }
+          }
+          if (!ok) continue;
+        }
+        const anim = spectacle.userData.spectacleAnim;
+        spectacle.position.set(wx, hit.y - 0.15 + (anim ? anim.hover : 0), lz);
+        spectacle.rotation.y = anim ? anim.baseRotY : rng() * Math.PI * 2;
+        spectacle.userData.basePos = spectacle.position.clone();
+        spectacle.userData.baseRotY = spectacle.rotation.y;
+        spectacle.userData.baseRotZ = spectacle.rotation.z;
+        spectacle.userData.baseScale = spectacle.scale.clone();
+        props.add(spectacle);
+        continue;
+      }
+
+      // Legacy dimension assets, anti-repetition against the same window.
+      let picked = palette[Math.floor(rng() * palette.length)];
+      for (let attempt = 0; attempt < 4; attempt++) {
+        if (!this.spectacles.recent.includes(`legacy:${picked.key}`)) break;
+        picked = palette[Math.floor(rng() * palette.length)];
+      }
+      this.spectacles.noteSpawned(`legacy:${picked.key}`);
+      const source = this.baseAssets[picked.key] || this.baseAssets.tree;
+      const baseScale = (picked.minScale + rng() * (picked.maxScale - picked.minScale)) * (0.8 + rng() * 0.7);
+
+      const offset = picked.minOffset + Math.pow(rng(), 1.25) * picked.maxSpread;
       const wx = roadCenterX + side * offset;
 
       // Strict road & shoulder buffer
@@ -923,16 +941,16 @@ export class MultiverseWorld {
           if (!ch || ch.normalY < 0.85 || Math.abs(ch.y - centerHit.y) > 1.8) {
             footprintValid = false;
             break;
-  }
-  }
+          }
+        }
         if (!footprintValid) continue;
-  }
+      }
 
       const groundedY = centerHit.y - 0.15;
       const clone = source.clone();
       applyPropMaterials(clone);
 
-      const baseRotY = (index + i) * 1.1;
+      const baseRotY = rng() * Math.PI * 2;
       clone.userData.basePos = new THREE.Vector3(wx, groundedY, lz);
       clone.userData.baseRotY = baseRotY;
       clone.userData.floating = false;
@@ -945,19 +963,19 @@ export class MultiverseWorld {
 
       switch (this.activeDNA.mutation) {
         case 'Towering Monoliths':
-          sy = baseScale * (2.4 + (i % 3) * 0.5);
+          sy = baseScale * (2.4 + rng() * 1.2);
           sx = baseScale * 1.15;
           sz = baseScale * 1.15;
           break;
         case 'Slow-Orbiting/Floating':
           clone.userData.floating = true;
-          clone.userData.floatHeight = 6 + (i % 4) * 3.5;
-          clone.userData.phase = (index + i) * 0.7;
+          clone.userData.floatHeight = 6 + rng() * 10;
+          clone.userData.phase = rng() * Math.PI * 2;
           clone.position.y = clone.userData.basePos.y + clone.userData.floatHeight;
           break;
         case 'Tilted/Shattered':
-          rotX = (side * 0.22) + ((i % 2) - 0.5) * 0.24;
-          rotZ = side * 0.26;
+          rotX = (rng() - 0.5) * 0.5;
+          rotZ = side * (0.14 + rng() * 0.26);
           sy = baseScale * 1.15;
           clone.rotation.set(rotX, baseRotY, rotZ);
           break;
@@ -968,11 +986,34 @@ export class MultiverseWorld {
           break;
         default:
           break;
-  }
+      }
 
       clone.scale.set(sx, sy, sz);
       props.add(clone);
-  }
+    }
+
+    // Rare roadside spectacle (~1 in 9 chunks): giant ring, floating
+    // island, pillar forest, planet, twin arches — far enough to never
+    // block the road, big enough to look up from your code for.
+    if (rng() < 0.11) {
+      const rare = this.spectacles.buildRare(rng);
+      const rSide = rng() < 0.5 ? -1 : 1;
+      const rOff = 40 + rng() * 34;
+      const rwx = this.getRoadX(chunkCenterZ) + rSide * rOff;
+      const rHit = this.raycastTerrain(tMesh, rwx, chunkCenterZ);
+      const anim = rare.userData.spectacleAnim;
+      rare.position.set(
+        rwx,
+        (rHit ? rHit.y : this.getTerrainY(rwx, chunkCenterZ)) - 0.2 + (anim ? anim.hover : 0),
+        (rng() - 0.5) * 16
+      );
+      rare.rotation.y = anim ? anim.baseRotY : 0;
+      rare.userData.basePos = rare.position.clone();
+      rare.userData.baseRotY = rare.rotation.y;
+      rare.userData.baseRotZ = rare.rotation.z;
+      rare.userData.baseScale = rare.scale.clone();
+      props.add(rare);
+    }
 
     // 7. Instanced Mileposts (4 per chunk along road shoulders)
     const mileInst = new THREE.InstancedMesh(this.milepostGeo, this.milepostMat, 4);
@@ -998,12 +1039,14 @@ export class MultiverseWorld {
       const ry = this.getRoadY(wz);
       const rotY = Math.atan(-this.getRoadSlopeX(wz));
 
-      if (absIdx % 24 === 4) {
+      const frameRng = mulberry32(hashSeed(index, this.activeDNA.id, 55));
+      const framePick = frameRng();
+      if (framePick < 0.34) {
         const gantry = buildHighwayGantry(ROAD_HALF_WIDTH, this.activeDNA.id, this.activeDNA.palette.roadLine);
         gantry.position.set(rx, ry, lz);
         gantry.rotation.y = rotY;
         props.add(gantry);
-  } else if (absIdx % 24 === 12) {
+  } else if (framePick < 0.67) {
         const torii = buildToriiGate(ROAD_HALF_WIDTH, this.activeDNA.palette.accent);
         torii.position.set(rx, ry, lz);
         torii.rotation.y = rotY;
@@ -1035,13 +1078,14 @@ export class MultiverseWorld {
   }
   }
 
-    // Occasional Roadside Billboards (more frequent)
-    if (absIdx % 4 === 1) {
-      const bSide = absIdx % 2 === 0 ? 1 : -1;
+    // Occasional Roadside Billboards (seeded, not a fixed cycle)
+    const bbRng = mulberry32(hashSeed(index, this.activeDNA.id, 31));
+    if (bbRng() < 0.3) {
+      const bSide = bbRng() < 0.5 ? 1 : -1;
       const bwx = this.getRoadX(chunkCenterZ) + bSide * (ROAD_HALF_WIDTH + 9.5);
       const bHit = this.raycastTerrain(tMesh, bwx, chunkCenterZ);
       if (bHit && bHit.normalY >= 0.86) {
-        const bb = buildBillboard(absIdx, this.activeDNA.palette.accent);
+        const bb = buildBillboard(Math.floor(bbRng() * 9), this.activeDNA.palette.accent);
         bb.position.set(bwx, bHit.y - 0.15, 0);
         bb.rotation.y = -bSide * 0.45;
         props.add(bb);
@@ -1080,16 +1124,17 @@ export class MultiverseWorld {
 
     // 9. Layer 3 Far-Ground Megastructures (85-175 units off-road)
     if (absIdx % 5 === 1) {
-      const mSide = absIdx % 2 === 0 ? -1 : 1;
-      const mDist = 95 + (absIdx * 19) % 80;
+      const mRng = mulberry32(hashSeed(index, this.activeDNA.id, 99));
+      const mSide = mRng() < 0.5 ? -1 : 1;
+      const mDist = 95 + mRng() * 80;
       const mwx = this.getRoadX(chunkCenterZ) + mSide * mDist;
       const mwy = this.getTerrainY(mwx, chunkCenterZ);
       const megaChoices = [this.baseAssets.megaRing, this.baseAssets.megaPyramid, this.baseAssets.megaSkyline];
-      const mega = megaChoices[absIdx % megaChoices.length].clone();
+      const mega = megaChoices[Math.floor(mRng() * megaChoices.length)].clone();
       applyPropMaterials(mega);
-      mega.position.set(mwx, mwy - 4, 0);
-      mega.scale.setScalar(1.3 + (absIdx % 3) * 0.4);
-      mega.rotation.y = absIdx * 0.7;
+      mega.position.set(mwx, mwy - 4, (mRng() - 0.5) * 24);
+      mega.scale.set(1.1 + mRng() * 0.9, 1.1 + mRng() * 1.1, 1.1 + mRng() * 0.9);
+      mega.rotation.y = mRng() * Math.PI * 2;
       props.add(mega);
   }
     // 9.5 Automatic Widened Bridge / Viaduct Deck, Crossbeams, Piers & Guardrails
@@ -1170,34 +1215,19 @@ export class MultiverseWorld {
       });
     }
 
-    // 10. Zero-Lag Instanced Grass (when DimensionDNA has Lush Wind-Swept Grass)
-    if (this.activeDNA.atmosphere === 'Lush Wind-Swept Grass' && this.activeDNA.terrain !== 'Floating Broken Sky-Bridge') {
-      const GRASS_COUNT = 180;
-      const grassInst = new THREE.InstancedMesh(this.grassGeo, this.grassMat, GRASS_COUNT);
-      const gDummy = new THREE.Object3D();
-      let placed = 0;
-      for (let gIdx = 0; gIdx < GRASS_COUNT * 2 && placed < GRASS_COUNT; gIdx++) {
-        const gSide = gIdx % 2 === 0 ? 1 : -1;
-        const gHash = Math.abs(index * 97 + gIdx * 131);
-        const glz = ((gHash % 1000) / 1000 - 0.5) * CHUNK_LEN;
-        const gwz = chunkCenterZ + glz;
-        const gOff = ROAD_HALF_WIDTH + 1.3 + ((gHash % 320) / 10);
-        const gwx = this.getRoadX(gwz) + gSide * gOff;
-
-        if (this.getTerrainSlope(gwx, gwz) > 0.65) continue;
-        const gwy = this.getTerrainY(gwx, gwz);
-        const gs = 0.75 + ((gHash % 55) / 100);
-        gDummy.position.set(gwx, gwy - 0.05, glz);
-        gDummy.rotation.set(0, (gHash % 628) / 100, 0);
-        gDummy.scale.set(gs, gs * (0.85 + (gHash % 40) / 100), gs);
-        gDummy.updateMatrix();
-        grassInst.setMatrixAt(placed, gDummy.matrix);
-        placed++;
-      }
-      grassInst.count = placed;
-      grassInst.instanceMatrix.needsUpdate = true;
-      props.add(grassInst);
-    }
+    // 10. Anime biome landscape: instanced trees, wind-sway grass,
+    // flower/light-dot fields, hills + far ridge silhouettes.
+    this.landscape.populate(props, {
+      rng: mulberry32(hashSeed(index, this.activeDNA.id, 7)),
+      chunkCenterZ,
+      chunkLen: CHUNK_LEN,
+      roadHalfWidth: ROAD_HALF_WIDTH,
+      qualityScale: this.propDensityScale,
+      terrain: this.activeDNA.terrain,
+      getRoadX: (z) => this.getRoadX(z),
+      getTerrainY: (x, z) => this.getTerrainY(x, z),
+      getTerrainSlope: (x, z) => this.getTerrainSlope(x, z)
+    });
   }
 
   applyDimensionDNA(dna) {
@@ -1330,7 +1360,28 @@ export class MultiverseWorld {
             Math.sin(t * 1.4 + prop.userData.phase) * 1.8;
           prop.rotation.y = prop.userData.baseRotY + t * 0.35;
   }
+        const sAnim = prop.userData.spectacleAnim;
+        if (sAnim && prop.userData.basePos) {
+          if (sAnim.type === 'spin') {
+            prop.rotation.y = prop.userData.baseRotY + t * sAnim.speed;
+          } else if (sAnim.type === 'float') {
+            prop.position.y = prop.userData.basePos.y + Math.sin(t * sAnim.speed * 1.6 + sAnim.phase) * 0.9;
+            prop.rotation.y = prop.userData.baseRotY + t * sAnim.speed * 0.35;
+          } else if (sAnim.type === 'pulse' && prop.userData.baseScale) {
+            const p = 1 + Math.sin(t * sAnim.speed * 2.2 + sAnim.phase) * 0.045;
+            prop.scale.copy(prop.userData.baseScale).multiplyScalar(p);
+          } else if (sAnim.type === 'sway') {
+            prop.rotation.z = (prop.userData.baseRotZ || 0) + Math.sin(t * sAnim.speed * 1.4 + sAnim.phase) * 0.04;
+          }
+        }
         prop.traverse((child) => {
+          if (child.userData && child.userData.orbit) {
+            const o = child.userData.orbit;
+            const a = o.phase + t * o.speed;
+            child.position.x = Math.cos(a) * o.radius;
+            child.position.z = Math.sin(a) * o.radius;
+            child.position.y = o.height + Math.sin(t * 1.3 + o.phase) * (o.bob || 0);
+          }
           if (child.userData && child.userData.spinRing) {
             child.rotation.y += dt * 0.85;
             child.rotation.x += dt * 0.35;

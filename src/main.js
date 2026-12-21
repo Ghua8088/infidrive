@@ -191,6 +191,13 @@ function applyQuality(announce = false) {
     ui.badgeQuality.classList.add('active');
   }
   localStorage.setItem('infidrive.quality', String(qualityIdx));
+  // Roadside density follows quality too (spectacles/trees/grass counts).
+  if (typeof world !== 'undefined' && world.chunks) {
+    world.propDensityScale = [1.0, 0.75, 0.5][qualityIdx];
+    if (announce && world.chunks.length > 0) {
+      world.chunks.forEach((c) => world.populateChunkGeometry(c));
+    }
+  }
   if (announce) ui.showDimensionBanner(`Graphics: ${q.name}`);
 }
 
