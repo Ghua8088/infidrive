@@ -818,10 +818,12 @@ export async function loadBaseAssets() {
     }
   };
 
-  await Promise.allSettled([
-    // Local Ferrari GLB (zero external dependency)
-    loadVehicle('./assets/models/ferrari.glb', 1.35, 0, true),
-    // Verified public GLB landmark/sculpture props
+  // Only await the local Ferrari GLB so startup never stalls on slow external CDNs
+  await loadVehicle('./assets/models/ferrari.glb', 1.35, 0, true);
+
+  // Load optional online GLB props in the background; if they finish later,
+  // subsequent chunks/warps will automatically pick them up.
+  Promise.allSettled([
     loadOnlineProp('lantern', 'https://cdn.jsdelivr.net/gh/KhronosGroup/glTF-Sample-Assets@main/Models/Lantern/glTF-Binary/Lantern.glb', 8.5, 1.8),
     loadOnlineProp('damagedHelmet', 'https://cdn.jsdelivr.net/gh/KhronosGroup/glTF-Sample-Assets@main/Models/DamagedHelmet/glTF-Binary/DamagedHelmet.glb', 6.5, 3.2),
     loadOnlineProp('ionDrive', 'https://cdn.jsdelivr.net/gh/mrdoob/three.js@r170/examples/models/gltf/PrimaryIonDrive.glb', 7.5, 3.0),

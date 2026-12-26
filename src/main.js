@@ -942,12 +942,15 @@ async function bootstrap() {
 
     // Real vertical gravity with 0.08m ground-snap tolerance (zero uphill micro-bouncing!)
     const gravity = activeDNA.physics === 'Low-G Moon Float' ? -9.5 : -28.0;
-    const onRoadSurface = Math.abs(carState.laneOffset) <= ROAD_HALF_WIDTH + 0.6;
+    const isBridgeRoad = activeDNA.terrain === 'Floating Skyway' || activeDNA.terrain === 'Floating Broken Sky-Bridge';
+    const onRoadSurface = Math.abs(carState.laneOffset) <= ROAD_HALF_WIDTH + (isBridgeRoad ? 2.2 : 0.6);
     const surfaceY = onRoadSurface
       ? roadY + 0.16
       : world.getTerrainY(roadX + carState.laneOffset, carState.z) + 0.16;
 
-    const groundVelY = (surfaceY - carState.prevSurfaceY) / Math.max(dt, 0.001);
+    // Clamp groundVelY so sudden height transitions (e.g. warp or bridge edge) never launch the car into orbit
+    const rawGroundVelY = (surfaceY - carState.prevSurfaceY) / Math.max(dt, 0.008);
+    const groundVelY = THREE.MathUtils.clamp(rawGroundVelY, -16, 16);
     carState.prevSurfaceY = surfaceY;
 
     if (carState.grounded) {
@@ -1161,6 +1164,7 @@ async function bootstrap() {
         carState.velY = 0;
         carState.grounded = true;
         carRoot.position.y = carState.y;
+        camPos.y = carState.y + 3.4;
         trailL.reset();
         trailR.reset();
         world.spawnPortalAhead(carState.z);
