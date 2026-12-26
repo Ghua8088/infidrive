@@ -13,6 +13,7 @@ import { MultiverseWorld, ROAD_HALF_WIDTH } from './world.js';
 const ui = {
   startOverlay: document.getElementById('start-overlay'),
   hud: document.getElementById('hud'),
+  scoreHud: document.getElementById('score-hud'),
   dimTitle: document.getElementById('hud-dim-title'),
   speed: document.getElementById('hud-speed'),
   radioDot: document.getElementById('radio-dot'),
@@ -82,25 +83,47 @@ container.appendChild(renderer.domElement);
 const scene = new THREE.Scene();
 scene.fog = new THREE.FogExp2(0x111524, 0.0032);
 
-// Image-based lighting so paint/chrome/wet road have something to reflect.
-// Kept subtle (0.32) so dimension palettes still own the mood.
+// Dynamic sky-matched Image-Based Lighting (re-baked per dimension warp)
 const pmrem = new THREE.PMREMGenerator(renderer);
-scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-scene.environmentIntensity = 0.32;
+const envScene = new THREE.Scene();
+const envDome = new THREE.Mesh(
+  new THREE.SphereGeometry(20, 16, 12),
+  new THREE.ShaderMaterial({
+    side: THREE.BackSide,
+    uniforms: {
+      uTop: { value: new THREE.Color(0x1b2749) },
+      uHoriz: { value: new THREE.Color(0x3a4d7a) },
+      uBot: { value: new THREE.Color(0x111520) }
+    },
+    vertexShader: `varying vec3 vP; void main(){ vP = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
+    fragmentShader: `uniform vec3 uTop, uHoriz, uBot; varying vec3 vP; void main(){ float h = normalize(vP).y; vec3 c = h >= 0.0 ? mix(uHoriz, uTop, pow(max(h, 0.0001), 0.55)) : mix(uHoriz, uBot, pow(max(-h, 0.0001), 0.7)); gl_FragColor = vec4(c, 1.0); }`
+  })
+);
+envScene.add(envDome);
+let envRenderTarget = pmrem.fromScene(envScene, 0.04);
+scene.environment = envRenderTarget.texture;
+scene.environmentIntensity = 0.28;
+
+function updateSkyEnvironment(skyCol, fogCol, groundCol) {
+  envDome.material.uniforms.uTop.value.copy(skyCol);
+  envDome.material.uniforms.uHoriz.value.copy(fogCol);
+  envDome.material.uniforms.uBot.value.copy(groundCol).multiplyScalar(0.55);
+  const nextRT = pmrem.fromScene(envScene, 0.04);
+  scene.environment = nextRT.texture;
+  if (envRenderTarget) envRenderTarget.dispose();
+  envRenderTarget = nextRT;
+}
 
 const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.2, 620);
 
-// Post chain: render -> bloom (HDR) -> ACES/sRGB output -> cinematic grade.
-// Bloom threshold lowered 0.90 -> 0.72 so emissive curbs/lines/portal/taillights
-// actually glow, strength up for neon dimensions; grade pass adds vignette,
-// film grain, speed/warp chromatic aberration and a per-dimension tint.
+// Standard EffectComposer (no MSAA samples on render target, preventing ANGLE black-box artifact)
 const composer = new EffectComposer(renderer);
 const renderPass = new RenderPass(scene, camera);
 const bloomPass = new UnrealBloomPass(
   new THREE.Vector2(window.innerWidth, window.innerHeight),
-  0.55, // strength (quality-scaled, surges on boost/warp)
-  0.55, // radius: softer, wider halo
-  0.72  // threshold: emissives bloom, bright sky mostly doesn't
+  0.20, // subtle strength
+  0.32, // tight halo
+  0.92  // high threshold so only true bright emissives bloom
 );
 const outputPass = new OutputPass();
 
@@ -150,16 +173,32 @@ const GradeShader = {
       gl_FragColor = vec4(col, 1.0);
     }`
 };
+const SanitizeShader = {
+  uniforms: { tDiffuse: { value: null } },
+  vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+  fragmentShader: `
+    uniform sampler2D tDiffuse;
+    varying vec2 vUv;
+    void main() {
+      vec4 tex = texture2D(tDiffuse, vUv);
+      vec3 c = tex.rgb;
+      if (any(isnan(c)) || any(isinf(c))) c = vec3(0.0);
+      gl_FragColor = vec4(clamp(c, vec3(0.0), vec3(12.0)), 1.0);
+    }
+  `
+};
+const sanitizePass = new ShaderPass(SanitizeShader);
 const gradePass = new ShaderPass(GradeShader);
 composer.addPass(renderPass);
+composer.addPass(sanitizePass);
 composer.addPass(bloomPass);
 composer.addPass(outputPass);
 composer.addPass(gradePass);
 
 // Quality tiers (Q cycles). Default: High on desktop, Medium on coarse pointers.
 const QUALITY_LEVELS = [
-  { name: 'HIGH', pixelRatio: 2, bloom: 0.55, shadow: 2048, grain: 0.028 },
-  { name: 'MED', pixelRatio: 1.5, bloom: 0.42, shadow: 1024, grain: 0.02 },
+  { name: 'HIGH', pixelRatio: 2, bloom: 0.20, shadow: 2048, grain: 0.022 },
+  { name: 'MED', pixelRatio: 1.5, bloom: 0.14, shadow: 1024, grain: 0.015 },
   { name: 'LOW', pixelRatio: 1, bloom: 0, shadow: 0, grain: 0 }
 ];
 let qualityIdx = Number(localStorage.getItem('infidrive.quality'));
@@ -211,12 +250,12 @@ sunLight1.castShadow = true;
 sunLight1.shadow.mapSize.set(2048, 2048);
 sunLight1.shadow.normalBias = 0.6;
 sunLight1.shadow.camera.near = 10;
-sunLight1.shadow.camera.far = 260;
-sunLight1.shadow.camera.left = -85;
-sunLight1.shadow.camera.right = 85;
-sunLight1.shadow.camera.top = 85;
-sunLight1.shadow.camera.bottom = -85;
-sunLight1.shadow.bias = -0.0005;
+sunLight1.shadow.camera.far = 220;
+sunLight1.shadow.camera.left = -52;
+sunLight1.shadow.camera.right = 52;
+sunLight1.shadow.camera.top = 52;
+sunLight1.shadow.camera.bottom = -52;
+sunLight1.shadow.bias = -0.0004;
 scene.add(sunLight1);
 scene.add(sunLight1.target);
 
@@ -304,28 +343,6 @@ const tailGlowR = new THREE.Sprite(tailGlowMat);
 tailGlowR.position.set(0.72, 0.76, 2.15);
 tailGlowR.scale.set(1.15, 0.85, 1);
 carRoot.add(tailGlowL, tailGlowR);
-
-// Real headlight for dark dimensions (the 'Pitch Black' lighting mode always
-// promised headlights; now there is one) + fake volumetric cone.
-const headlight = new THREE.SpotLight(0xd8ecff, 0, 95, 0.46, 0.55, 1.1);
-headlight.position.set(0, 0.85, -1.9);
-carRoot.add(headlight);
-headlight.target.position.set(0, 0.1, -42);
-carRoot.add(headlight.target);
-
-const headConeMat = new THREE.MeshBasicMaterial({
-  color: 0xbfe0ff,
-  transparent: true,
-  opacity: 0,
-  blending: THREE.AdditiveBlending,
-  depthWrite: false,
-  side: THREE.DoubleSide,
-  fog: false
-});
-const headCone = new THREE.Mesh(new THREE.ConeGeometry(4.6, 30, 24, 1, true), headConeMat);
-headCone.rotation.x = Math.PI / 2; // apex at car, wide base down-road
-headCone.position.set(0, 0.75, -16.5);
-carRoot.add(headCone);
 
 // Additive accent pool under the car (fake light spill on the road).
 const underglowPoolMat = new THREE.MeshBasicMaterial({
@@ -487,7 +504,9 @@ function spawnDriftParticle(x, y, z, color) {
 }
 
 const world = new MultiverseWorld(scene);
-let activeDNA = dnaEngine.generateNext();
+world.onThunder = () => soundFX.playThunder();
+const urlSeed = new URLSearchParams(window.location.search).get('seed');
+let activeDNA = dnaEngine.generateNext(urlSeed && /^\d+$/.test(urlSeed) ? Number(urlSeed) : null);
 let loadedAssets = null;
 let carMesh = null;
 let currentCarIdx = 0;
@@ -544,13 +563,9 @@ function applyDimension(dna, isInitial = false) {
   gradePass.uniforms.uTint.value.copy(p.accent);
   gradePass.uniforms.uTintAmount.value = p.isDark ? 0.09 : 0.04;
   gradePass.uniforms.uSaturation.value = p.isDark ? 1.2 : 1.1;
-  exposureTarget = p.isDark ? 1.14 : 1.04;
-  scene.environmentIntensity = p.isDark ? 0.22 : 0.38;
-
-  // Headlights on in dark dimensions, strongest in Pitch Black.
-  const pitchBlack = dna.lighting === 'Pitch Black + Car Headlights Only';
-  headlight.intensity = pitchBlack ? 260 : (p.isDark ? 110 : 0);
-  headConeMat.opacity = pitchBlack ? 0.1 : (p.isDark ? 0.05 : 0);
+  exposureTarget = p.isDark ? 1.02 : 0.92;
+  scene.environmentIntensity = p.isDark ? 0.22 : 0.30;
+  updateSkyEnvironment(p.sky, p.fog, p.ground);
 
   sunGlow1.visible = sunDisc1.visible;
   sunGlow2.visible = false;
@@ -577,8 +592,8 @@ function applyDimension(dna, isInitial = false) {
       sunDisc2.visible = true;
       break;
     case 'Pitch Black + Car Headlights Only':
-      hemiLight.intensity = 0.2;
-      sunLight1.intensity = 0.2;
+      hemiLight.intensity = 0.42;
+      sunLight1.intensity = 0.38;
       sunLight2.intensity = 0;
       sunDisc1.visible = false;
       carBodyLight.intensity = 4.2;
@@ -607,6 +622,11 @@ function applyDimension(dna, isInitial = false) {
   sunGlow2.material.opacity = p.isDark ? 0.6 : 0.4;
 
   world.applyDimensionDNA(dna);
+  if (dna.seed && window.history && window.history.replaceState) {
+    try {
+      window.history.replaceState(null, '', `?seed=${dna.seed}`);
+    } catch (_) {}
+  }
   if (!isInitial) {
     swapRandomCar(false);
   }
@@ -772,6 +792,7 @@ window.addEventListener('keydown', (e) => {
   } else if (code === 'KeyH') {
     hudVisible = !hudVisible;
     ui.hud.classList.toggle('hud-hidden', !hudVisible);
+    if (ui.scoreHud) ui.scoreHud.classList.toggle('hud-hidden', !hudVisible);
   }
 });
 
@@ -965,7 +986,9 @@ async function bootstrap() {
     const targetPitch = carState.grounded ? Math.atan(slopeY) : THREE.MathUtils.clamp(carState.velY * 0.025, -0.35, 0.35);
     carState.yaw = THREE.MathUtils.lerp(carState.yaw, targetYaw, dt * 9);
     carState.pitch = THREE.MathUtils.lerp(carState.pitch, targetPitch, dt * 9);
-    carRoot.rotation.set(carState.pitch, carState.yaw, 0, 'YXZ');
+    // Subtle banking on Banked Winding Curves & Floating Skyway
+    const roadBank = world.getRoadBank ? world.getRoadBank(carState.z) : 0;
+    carRoot.rotation.set(carState.pitch, carState.yaw, roadBank * 0.55, 'YXZ');
 
     // Drift tail-out angle + spring-damped body roll & accel/brake pitch
     const targetDriftAngle = -steerInput * 0.28 * carState.driftFactor;
@@ -1207,6 +1230,8 @@ async function bootstrap() {
     camera.fov = THREE.MathUtils.lerp(camera.fov, targetFov, dt * 7);
     camera.updateProjectionMatrix();
 
+    const audioFeatures = radio.getAudioFeatures(dt);
+
     // Side-of-screen motion blur + speed lines ramping up with speed and surge during boosts
     const linesAlpha = THREE.MathUtils.clamp((speedKmh - 110) / 90 + (boostAmount / 34) * 0.35, 0, 0.78);
     ui.speedLines.style.opacity = linesAlpha.toFixed(2);
@@ -1216,7 +1241,7 @@ async function bootstrap() {
     const warpAberration = isWarping ? Math.sin(Math.min(warpElapsed, 1) * Math.PI) * 0.012 : 0;
     gradePass.uniforms.uAberration.value =
       speedNorm * 0.0022 + (boostAmount / 34) * 0.0028 + warpAberration;
-    bloomPass.strength = QUALITY_LEVELS[qualityIdx].bloom * (1 + (boostAmount / 34) * 0.35 + (isWarping ? 0.5 : 0));
+    bloomPass.strength = QUALITY_LEVELS[qualityIdx].bloom * (1 + (boostAmount / 34) * 0.35 + (isWarping ? 0.5 : 0) + audioFeatures.beatPulse * 0.14);
     renderer.toneMappingExposure = THREE.MathUtils.lerp(renderer.toneMappingExposure, exposureTarget, dt * 2.5);
 
     // Nitro flames stretch + flicker while boosting.
@@ -1225,7 +1250,7 @@ async function bootstrap() {
     const flameLen = 0.8 + (boostAmount / 34) * 1.5 + Math.sin(t * 47) * 0.18;
     flameL.scale.set(1, flameLen, 1);
     flameR.scale.set(1, flameLen * (0.92 + Math.sin(t * 53) * 0.1), 1);
-    underglowPoolMat.opacity = (activeDNA.palette.isDark ? 0.42 : 0.2) * (1 + (boostAmount / 34) * 0.7);
+    underglowPoolMat.opacity = (activeDNA.palette.isDark ? 0.42 : 0.2) * (1 + (boostAmount / 34) * 0.7 + audioFeatures.beatPulse * 0.25);
 
     // Speed streaks stream past the car; length/opacity scale with speed.
     const streakAlpha = THREE.MathUtils.clamp((speedKmh - 130) / 130, 0, 0.55) + (boostAmount / 34) * 0.2;
@@ -1250,7 +1275,7 @@ async function bootstrap() {
     }
 
     // 6. Update World, Shadow Light & Suns (with subtle time-of-day micro-drift)
-    world.update(carState.z, carRoot.position, camera.position, t, dt);
+    world.update(carState.z, carRoot.position, camera.position, t, dt, audioFeatures);
 
     const dimEl = world.dimensionElapsed;
     const sunDriftX = Math.sin(dimEl * 0.03) * 45;

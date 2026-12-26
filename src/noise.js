@@ -60,6 +60,44 @@ export class Noise2D {
     }
     return val;
   }
+
+  // Ridged multifractal noise [0..~1] for natural mountain ridges & canyon rims
+  ridged(x, y, octaves = 4) {
+    let sum = 0;
+    let amp = 0.5;
+    let freq = 1.0;
+    let weight = 1.0;
+    for (let i = 0; i < octaves; i++) {
+      let n = 1.0 - Math.abs(this.sample(x * freq, y * freq) * 2.2);
+      n = Math.max(0, n);
+      n = n * n * weight;
+      weight = Math.min(1.0, Math.max(0.0, n * 1.6));
+      sum += n * amp;
+      freq *= 2.12;
+      amp *= 0.5;
+    }
+    return sum;
+  }
+
+  // Soft billow noise [0..~1] for dunes and rolling meadows
+  billow(x, y, octaves = 3) {
+    let sum = 0;
+    let amp = 0.55;
+    let freq = 1.0;
+    for (let i = 0; i < octaves; i++) {
+      sum += Math.abs(this.sample(x * freq, y * freq) * 1.8) * amp;
+      freq *= 2.03;
+      amp *= 0.48;
+    }
+    return sum;
+  }
+
+  // Domain-warped fBm for organic, non-repetitive hills and valleys
+  warpedFbm(x, y, octaves = 4) {
+    const qx = this.fbm(x + 1.7, y + 9.2, 2) * 1.45;
+    const qy = this.fbm(x + 8.3, y + 2.8, 2) * 1.45;
+    return this.fbm(x + qx, y + qy, octaves);
+  }
 }
 
 export const worldNoise = new Noise2D(4242);

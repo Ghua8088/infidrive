@@ -122,6 +122,36 @@ export class SoundFXEngine {
     g.connect(this.masterGain);
     src.start();
   }
+
+  playThunder() {
+    if (!this.initialized || !this.ctx || this.muted) return;
+    const duration = 2.6;
+    const sr = this.ctx.sampleRate;
+    const frameCount = Math.floor(sr * duration);
+    const buffer = this.ctx.createBuffer(1, frameCount, sr);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < frameCount; i++) {
+      const t = i / frameCount;
+      // Two rolling swells + exponential decay
+      const swell = Math.exp(-t * 2.4) * (0.65 + 0.35 * Math.sin(t * 14.0));
+      data[i] = (Math.random() * 2 - 1) * swell;
+    }
+    const src = this.ctx.createBufferSource();
+    src.buffer = buffer;
+
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(160, this.ctx.currentTime);
+    lp.frequency.exponentialRampToValueAtTime(55, this.ctx.currentTime + duration);
+
+    const g = this.ctx.createGain();
+    g.gain.value = 0.42;
+
+    src.connect(lp);
+    lp.connect(g);
+    g.connect(this.masterGain);
+    src.start();
+  }
 }
 
 export class MultiverseRadio {
@@ -141,6 +171,16 @@ export class MultiverseRadio {
     this.muted = false;
     this.started = false;
     this.fetchAbort = null;
+    this._featureClock = 0;
+    this.audioFeatures = {
+      bass: 0,
+      mid: 0,
+      high: 0,
+      energy: 0,
+      beatPulse: 0,
+      chorus: 0.5,
+      bpm: 110
+    };
 
     this.audio.addEventListener('playing', () => {
       this.clearStallTimer();
@@ -464,5 +504,61 @@ export class MultiverseRadio {
     if (tag === 'ambient' || tag === 'space') return 0.88;
     if (tag === 'lofi' || tag === 'chillhop' || tag === 'jazz') return 0.93;
     return 1.0;
+  }
+
+  getTagBpm() {
+    const tag = (this.currentTag || '').toLowerCase();
+    const map = {
+      synthwave: 118,
+      electronic: 124,
+      citypop: 112,
+      indie: 108,
+      chillout: 96,
+      jazz: 92,
+      chillhop: 88,
+      lofi: 82,
+      space: 68,
+      ambient: 60
+    };
+    const base = map[tag] || 105;
+    return base * this.getVibeTempoMultiplier();
+  }
+
+  // Produces normalized, smoothed audio features (0..1) decoupled from
+  // the world renderer. Syncs to the active radio tag's tempo and playback
+  // state without requiring CORS headers on third-party FM streams.
+  getAudioFeatures(dt) {
+    const bpm = this.getTagBpm();
+    const beatsPerSec = bpm / 60;
+    this._featureClock += dt * beatsPerSec;
+
+    const isPlayingLive = this.started && !this.muted && !this.audio.paused && this.audio.volume > 0.05;
+    const activeScale = !this.started ? 0.28 : (this.muted ? 0.18 : (isPlayingLive ? 1.0 : 0.45));
+
+    const beatFrac = this._featureClock % 1;
+    const barPhase = (this._featureClock * 0.25) % 1;
+    // Slow 16-bar musical arc: breakdown (0.35) <-> chorus (1.0)
+    const chorus = 0.675 + 0.325 * Math.sin(this._featureClock * (Math.PI * 2 / 64));
+
+    const kick = Math.pow(Math.max(0, 1 - beatFrac * 1.45), 2.8);
+    const snare = Math.pow(Math.max(0, 1 - (((beatFrac + 0.5) % 1) * 1.8)), 3.2) * 0.7;
+    const melodic = 0.5 + 0.5 * Math.sin(this._featureClock * Math.PI * 0.5);
+    const shimmer = 0.5 + 0.5 * Math.sin(this._featureClock * Math.PI * 2.0 + 0.8);
+
+    const targetBass = Math.min(1, kick * (0.65 + 0.35 * chorus)) * activeScale;
+    const targetMid = Math.min(1, (0.35 * melodic + 0.65 * snare) * (0.55 + 0.45 * chorus)) * activeScale;
+    const targetHigh = Math.min(1, shimmer * (0.45 + 0.55 * chorus)) * activeScale;
+    const targetEnergy = Math.min(1, (0.45 * targetBass + 0.35 * targetMid + 0.20 * targetHigh));
+
+    const smooth = (curr, target, rate) => curr + (target - curr) * Math.min(1, dt * rate);
+    const f = this.audioFeatures;
+    f.bass = smooth(f.bass, targetBass, 14);
+    f.mid = smooth(f.mid, targetMid, 9);
+    f.high = smooth(f.high, targetHigh, 11);
+    f.energy = smooth(f.energy, targetEnergy, 6);
+    f.beatPulse = kick * activeScale * chorus;
+    f.chorus = chorus;
+    f.bpm = bpm;
+    return f;
   }
 }

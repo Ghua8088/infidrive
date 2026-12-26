@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
+import { worldNoise } from './noise.js';
 import {
   buildWindTurbine,
   buildRadioTower,
@@ -9,7 +10,10 @@ import {
   buildMegaRing,
   buildMegaPyramid,
   buildMegaSkyline,
-  buildTrafficCar
+  buildTrafficCar,
+  buildRomanColonnade,
+  buildRomanObelisk,
+  buildAqueductSegment
 } from './landmarks.js';
 
 export function createAsphaltTexture() {
@@ -161,35 +165,52 @@ export function createWetAsphaltRoughnessMap() {
   return tex;
 }
 
-export function createTerrainBumpMap() {
-  const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = 512;
-  const ctx = canvas.getContext('2d');
-  ctx.fillStyle = '#808080';
-  ctx.fillRect(0, 0, 512, 512);
+function sampleSeamlessNoise(u, v, scale, fn) {
+  const sx = u * scale;
+  const sy = v * scale;
+  const n00 = fn(sx, sy);
+  const n10 = fn(sx - scale, sy);
+  const n01 = fn(sx, sy - scale);
+  const n11 = fn(sx - scale, sy - scale);
+  const nx0 = n00 * (1 - u) + n10 * u;
+  const nx1 = n01 * (1 - u) + n11 * u;
+  return nx0 * (1 - v) + nx1 * v;
+}
 
-  // Low-frequency rocky strata & organic patches
-  for (let i = 0; i < 240; i++) {
-    const y = Math.random() * 512;
-    const h = 4 + Math.random() * 18;
-    const v = 90 + Math.floor(Math.random() * 90);
-    ctx.fillStyle = `rgba(${v},${v},${v},0.22)`;
-    ctx.fillRect(0, y, 512, h);
+export function createTerrainBumpMap() {
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  const img = ctx.createImageData(size, size);
+  const data = img.data;
+
+  for (let y = 0; y < size; y++) {
+    const v = y / size;
+    for (let x = 0; x < size; x++) {
+      const u = x / size;
+      const macro = sampleSeamlessNoise(u, v, 8, (nx, ny) => worldNoise.fbm(nx + 12.3, ny + 4.7, 3));
+      const ridge = sampleSeamlessNoise(u, v, 14, (nx, ny) => worldNoise.ridged(nx + 3.1, ny + 19.4, 3));
+      // Directional sand-ripple / grass-tuft micro-relief + fine pebble grain
+      const ripple = Math.sin(u * Math.PI * 16 + macro * 4.5) * 0.14;
+      const grain = worldNoise.sample(x * 0.75, y * 0.75) * 0.34;
+      const val = THREE.MathUtils.clamp(0.5 + macro * 0.34 + (ridge - 0.25) * 0.32 + ripple + grain, 0, 1);
+      const c = Math.round(val * 255);
+      const idx = (y * size + x) * 4;
+      data[idx] = c;
+      data[idx + 1] = c;
+      data[idx + 2] = c;
+      data[idx + 3] = 255;
+    }
   }
-  for (let i = 0; i < 3500; i++) {
-    const x = Math.random() * 512;
-    const y = Math.random() * 512;
-    const s = 2 + Math.random() * 6;
-    const v = 70 + Math.floor(Math.random() * 120);
-    ctx.fillStyle = `rgba(${v},${v},${v},0.25)`;
-    ctx.fillRect(x, y, s, s * 0.7);
-  }
+  ctx.putImageData(img, 0, 0);
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(10, 3);
+  tex.repeat.set(24, 6);
+  tex.anisotropy = 4;
   return tex;
 }
 
@@ -231,30 +252,37 @@ export function createContactShadowTexture() {
 export const softGlowTexture = createSoftGlowTexture();
 
 export function createTerrainTexture() {
+  const size = 256;
   const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = 512;
+  canvas.width = size;
+  canvas.height = size;
   const ctx = canvas.getContext('2d');
+  const img = ctx.createImageData(size, size);
+  const data = img.data;
 
-  // Neutral mid-light base so vertex colors & material color tint cleanly
-  ctx.fillStyle = '#c8cec4';
-  ctx.fillRect(0, 0, 512, 512);
-
-  // Organic patches & grass/mineral strokes
-  for (let i = 0; i < 2600; i++) {
-    const x = Math.random() * 512;
-    const y = Math.random() * 512;
-    const w = 2 + Math.random() * 5;
-    const h = 4 + Math.random() * 10;
-    const shade = 155 + Math.floor(Math.random() * 75);
-    ctx.fillStyle = `rgba(${shade - 8}, ${shade + 4}, ${shade - 12}, 0.28)`;
-    ctx.fillRect(x, y, w, h);
+  for (let y = 0; y < size; y++) {
+    const v = y / size;
+    for (let x = 0; x < size; x++) {
+      const u = x / size;
+      const organic = sampleSeamlessNoise(u, v, 10, (nx, ny) => worldNoise.warpedFbm(nx + 5.2, ny + 14.1, 3));
+      // Crisp grass-fiber & sand-grain directional noise
+      const fiber = worldNoise.sample(x * 0.22, y * 0.92) * 0.22;
+      const sandGrain = worldNoise.sample(x * 0.95, y * 0.95) * 0.28;
+      const lum = THREE.MathUtils.clamp(0.76 + organic * 0.34 + fiber + sandGrain, 0.32, 1.0);
+      const idx = (y * size + x) * 4;
+      data[idx] = Math.round(lum * 246);
+      data[idx + 1] = Math.round(lum * 252);
+      data[idx + 2] = Math.round(lum * 240);
+      data[idx + 3] = 255;
+    }
   }
+  ctx.putImageData(img, 0, 0);
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(14, 4);
+  tex.repeat.set(24, 6);
+  tex.anisotropy = 4;
   return tex;
 }
 
@@ -730,11 +758,14 @@ export async function loadBaseAssets() {
     megaPyramid: buildMegaPyramid(),
     megaSkyline: buildMegaSkyline(),
     trafficCar: buildTrafficCar(),
+    colonnade: buildRomanColonnade(),
+    obelisk: buildRomanObelisk(),
+    aqueduct: buildAqueductSegment(),
     lantern: null,
     damagedHelmet: null,
-    scifiHelmet: null,
     ionDrive: null,
-    antiqueCamera: null
+    antiqueCamera: null,
+    boomBox: null
   };
 
   const tagCarMeshes = (root) => {
@@ -788,15 +819,14 @@ export async function loadBaseAssets() {
   };
 
   await Promise.allSettled([
-    // Local Ferrari GLB (zero external dependency) + online Buggy
+    // Local Ferrari GLB (zero external dependency)
     loadVehicle('./assets/models/ferrari.glb', 1.35, 0, true),
-    loadVehicle('https://cdn.jsdelivr.net/gh/KhronosGroup/glTF-Sample-Assets@main/Models/Buggy/glTF-Binary/Buggy.glb', 1.45, Math.PI),
-    // Real online GLB landmark/sculpture props
+    // Verified public GLB landmark/sculpture props
     loadOnlineProp('lantern', 'https://cdn.jsdelivr.net/gh/KhronosGroup/glTF-Sample-Assets@main/Models/Lantern/glTF-Binary/Lantern.glb', 8.5, 1.8),
     loadOnlineProp('damagedHelmet', 'https://cdn.jsdelivr.net/gh/KhronosGroup/glTF-Sample-Assets@main/Models/DamagedHelmet/glTF-Binary/DamagedHelmet.glb', 6.5, 3.2),
-    loadOnlineProp('scifiHelmet', 'https://cdn.jsdelivr.net/gh/KhronosGroup/glTF-Sample-Assets@main/Models/SciFiHelmet/glTF-Binary/SciFiHelmet.glb', 6.5, 3.2),
     loadOnlineProp('ionDrive', 'https://cdn.jsdelivr.net/gh/mrdoob/three.js@r170/examples/models/gltf/PrimaryIonDrive.glb', 7.5, 3.0),
-    loadOnlineProp('antiqueCamera', 'https://cdn.jsdelivr.net/gh/KhronosGroup/glTF-Sample-Assets@main/Models/AntiqueCamera/glTF-Binary/AntiqueCamera.glb', 7.0, 2.8)
+    loadOnlineProp('antiqueCamera', 'https://cdn.jsdelivr.net/gh/KhronosGroup/glTF-Sample-Assets@main/Models/AntiqueCamera/glTF-Binary/AntiqueCamera.glb', 7.0, 2.8),
+    loadOnlineProp('boomBox', 'https://cdn.jsdelivr.net/gh/KhronosGroup/glTF-Sample-Assets@main/Models/BoomBox/glTF-Binary/BoomBox.glb', 5.5, 2.6)
   ]);
 
   if (assets.cars.length === 0) {

@@ -21,6 +21,7 @@ export const AXES = {
     'Endless Salt-Flat',
     'Steep Canyon Walls',
     'Floating Broken Sky-Bridge',
+    'Floating Skyway',
     'Banked Winding Curves'
   ],
   physics: [
@@ -52,6 +53,52 @@ export const AXES = {
   ]
 };
 
+const PERSONALITIES = {
+  sky_archipelago: {
+    terrain: ['Floating Skyway', 'Floating Broken Sky-Bridge'],
+    mutation: ['Slow-Orbiting/Floating', 'Giant Macro Scale'],
+    physics: ['Low-G Moon Float', 'Smooth Cruiser'],
+    atmosphere: ['Clear Sky', 'Lush Wind-Swept Grass', 'Dense Colored Fog', 'Deep Starfield Void'],
+    mood: ['Pastel', 'Warm Sunset', 'Cyberpunk Dark']
+  },
+  monumental: {
+    terrain: ['Steep Canyon Walls', 'Endless Salt-Flat', 'Rolling Hills'],
+    mutation: ['Towering Monoliths', 'Giant Macro Scale'],
+    lighting: ['Low Golden Sun', 'Dual Colored Suns', 'Soft Overcast Diffused'],
+    density: ['Balanced', 'Dense'],
+    mood: ['Warm Sunset', 'Monochrome + 1 Neon Accent', 'Pastel']
+  },
+  kinetic: {
+    terrain: ['Banked Winding Curves', 'Floating Skyway'],
+    shader: ['Wet Reflective Chrome', 'Glowing Wireframe', 'Thermal/Acid Emissive'],
+    physics: ['Hyper-Cruise', 'Slippery Drift-Ice'],
+    lighting: ['Neon Horizon Glow', 'Pitch Black + Car Headlights Only'],
+    mood: ['Cyberpunk Dark', 'Acid Inverted']
+  },
+  ethereal: {
+    terrain: ['Rolling Hills', 'Floating Skyway', 'Endless Salt-Flat'],
+    shader: ['Toon/Cel-Shaded', 'Liquid Vertex-Wobble', 'Wet Reflective Chrome'],
+    atmosphere: ['Lush Wind-Swept Grass', 'Drifting Snow/Ash', 'Dense Colored Fog'],
+    lighting: ['Soft Overcast Diffused', 'Dual Colored Suns', 'Low Golden Sun'],
+    mood: ['Pastel', 'Warm Sunset']
+  },
+  liminal: {
+    terrain: ['Endless Salt-Flat', 'Floating Broken Sky-Bridge'],
+    shader: ['Flat Low-Poly', 'Glowing Wireframe', 'Wet Reflective Chrome'],
+    atmosphere: ['Dense Colored Fog', 'Deep Starfield Void', 'Drifting Snow/Ash'],
+    density: ['Sparse'],
+    mood: ['Monochrome + 1 Neon Accent', 'Cyberpunk Dark', 'Pastel']
+  },
+  volcanic: {
+    terrain: ['Steep Canyon Walls', 'Floating Broken Sky-Bridge'],
+    shader: ['Thermal/Acid Emissive', 'Flat Low-Poly', 'Liquid Vertex-Wobble'],
+    mutation: ['Tilted/Shattered', 'Towering Monoliths'],
+    atmosphere: ['Rising Embers/Sparks', 'Dense Colored Fog'],
+    lighting: ['Dual Colored Suns', 'Low Golden Sun', 'Neon Horizon Glow'],
+    mood: ['Acid Inverted', 'Cyberpunk Dark', 'Warm Sunset']
+  }
+};
+
 export const MOOD_RULES = [
   'Pastel',
   'Cyberpunk Dark',
@@ -81,6 +128,7 @@ const SHORT_LABELS = {
     'Endless Salt-Flat': 'Salt-Flat',
     'Steep Canyon Walls': 'Canyon',
     'Floating Broken Sky-Bridge': 'Sky-Bridge',
+    'Floating Skyway': 'Skyway',
     'Banked Winding Curves': 'Serpentine'
   },
   physics: {
@@ -116,6 +164,16 @@ function hslToColor(h, s, l) {
 function circularHueDist(h1, h2) {
   const d = Math.abs(h1 - h2) % 360;
   return Math.min(d, 360 - d);
+}
+
+function seededRng(seed) {
+  let s = seed >>> 0;
+  return () => {
+    s = (s + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(s ^ (s >>> 15), 1 | s);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
 }
 
 export class DimensionDNAEngine {
@@ -194,52 +252,84 @@ export class DimensionDNAEngine {
 
     if (lighting === 'Pitch Black + Car Headlights Only') {
       isDark = true;
-      sky = new THREE.Color(0x030408);
-      fog = new THREE.Color(0x070912);
-      ground.multiplyScalar(0.42);
-      road.multiplyScalar(0.5);
+      sky = hslToColor(baseHue, 0.35, 0.11);
+      fog = hslToColor(anaHue, 0.32, 0.15);
+      ground = hslToColor(baseHue, 0.25, 0.18);
+      road = hslToColor(baseHue, 0.15, 0.09);
+    }
+
+    // Enforce minimum brightness floor so dark/Sky-Bridge worlds never turn pure black
+    if (isDark) {
+      const tmpHSL = {};
+      ground.getHSL(tmpHSL);
+      if (tmpHSL.l < 0.17) ground.setHSL(tmpHSL.h, tmpHSL.s, 0.17);
+      sky.getHSL(tmpHSL);
+      if (tmpHSL.l < 0.10) sky.setHSL(tmpHSL.h, tmpHSL.s, 0.10);
+      fog.getHSL(tmpHSL);
+      if (tmpHSL.l < 0.13) fog.setHSL(tmpHSL.h, tmpHSL.s, 0.13);
     }
 
     return { baseHue, mood, sky, fog, ground, road, roadLine, accent, sun1, sun2, isDark };
   }
 
-  deriveRadioTag(dna) {
+  deriveRadioTag(dna, rng = Math.random) {
     const { shader, atmosphere, lighting, physics, palette } = dna;
     if (lighting === 'Pitch Black + Car Headlights Only' || shader === 'Glowing Wireframe' || palette.mood === 'Cyberpunk Dark') {
       return 'synthwave';
     }
     if (physics === 'Low-G Moon Float' || atmosphere === 'Deep Starfield Void') {
-      return Math.random() < 0.5 ? 'ambient' : 'space';
+      return rng() < 0.5 ? 'ambient' : 'space';
     }
     if (palette.mood === 'Pastel' || shader === 'Toon/Cel-Shaded') {
-      return Math.random() < 0.5 ? 'citypop' : 'lofi';
+      return rng() < 0.5 ? 'citypop' : 'lofi';
     }
     if (atmosphere === 'Falling Rain Streaks' || atmosphere === 'Dense Colored Fog') {
-      return Math.random() < 0.5 ? 'chillhop' : 'jazz';
+      return rng() < 0.5 ? 'chillhop' : 'jazz';
     }
     if (lighting === 'Low Golden Sun' || atmosphere === 'Clear Sky' || atmosphere === 'Lush Wind-Swept Grass') {
-      return Math.random() < 0.5 ? 'indie' : 'chillout';
+      return rng() < 0.5 ? 'indie' : 'chillout';
     }
     return 'electronic';
   }
 
-  generateNext() {
+  generateNext(forcedSeed = null) {
+    const seed = forcedSeed !== null
+      ? (Number(forcedSeed) >>> 0)
+      : (Math.floor(Math.random() * 900000) + 100000);
+    const rng = seededRng(seed);
     const prev = this.history.length > 0 ? this.history[this.history.length - 1] : null;
+    const personalityKeys = Object.keys(PERSONALITIES);
+    const availablePersonalities = prev && forcedSeed === null
+      ? personalityKeys.filter((k) => k !== prev.personality)
+      : personalityKeys;
+    const personality = availablePersonalities[Math.floor(rng() * availablePersonalities.length)];
+    const profile = PERSONALITIES[personality];
+
+    const pickBiased = (axis, fallbackArr) => {
+      const preferred = profile[axis];
+      if (preferred && preferred.length > 0 && rng() < 0.72) {
+        return preferred[Math.floor(rng() * preferred.length)];
+      }
+      return fallbackArr[Math.floor(rng() * fallbackArr.length)];
+    };
+
     let candidate = null;
+    let fallbackCandidate = null;
 
     for (let attempt = 0; attempt < 80; attempt++) {
-      const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
-      const shader = pick(AXES.shader);
-      const mutation = pick(AXES.mutation);
-      const terrain = pick(AXES.terrain);
-      const physics = pick(AXES.physics);
-      const atmosphere = pick(AXES.atmosphere);
-      const lighting = pick(AXES.lighting);
-      const density = pick(AXES.density);
-      const hue = Math.floor(Math.random() * 360);
-      const mood = pick(MOOD_RULES);
+      const shader = pickBiased('shader', AXES.shader);
+      const mutation = pickBiased('mutation', AXES.mutation);
+      const terrain = pickBiased('terrain', AXES.terrain);
+      const physics = pickBiased('physics', AXES.physics);
+      const atmosphere = pickBiased('atmosphere', AXES.atmosphere);
+      const lighting = pickBiased('lighting', AXES.lighting);
+      const density = pickBiased('density', AXES.density);
+      const hue = Math.floor(rng() * 360);
+      const mood = pickBiased('mood', MOOD_RULES);
 
-      if (prev) {
+      fallbackCandidate = { shader, mutation, terrain, physics, atmosphere, lighting, density, hue, mood };
+
+      if (prev && forcedSeed === null) {
         let diffCount = 0;
         if (shader !== prev.shader) diffCount++;
         if (mutation !== prev.mutation) diffCount++;
@@ -253,19 +343,23 @@ export class DimensionDNAEngine {
         if (circularHueDist(hue, prev.palette.baseHue) < 90) continue;
       }
 
-      const tooSimilar = this.history.some((h) =>
+      const tooSimilar = forcedSeed === null && this.history.some((h) =>
         h.shader === shader && h.terrain === terrain && h.atmosphere === atmosphere
       );
       if (tooSimilar && attempt < 60) continue;
 
-      candidate = { shader, mutation, terrain, physics, atmosphere, lighting, density, hue, mood };
+      candidate = fallbackCandidate;
       break;
     }
 
-    this.counter += Math.floor(17 + Math.random() * 97);
+    if (!candidate) candidate = fallbackCandidate;
+
+    this.counter += Math.floor(17 + rng() * 97);
     const palette = this.buildPalette(candidate.hue, candidate.mood, candidate.lighting);
     const dna = {
       id: this.counter,
+      seed,
+      personality,
       shader: candidate.shader,
       mutation: candidate.mutation,
       terrain: candidate.terrain,
@@ -279,7 +373,7 @@ export class DimensionDNAEngine {
       shortPill: ''
     };
 
-    dna.radioTag = this.deriveRadioTag(dna);
+    dna.radioTag = this.deriveRadioTag(dna, rng);
 
     const adj1 = SHORT_LABELS.mutation[dna.mutation] === 'Classic'
       ? SHORT_LABELS.physics[dna.physics]

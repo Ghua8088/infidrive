@@ -194,6 +194,144 @@ export function buildTunnelRib(roadHalfWidth, accentColor) {
   return g;
 }
 
+export function buildTriumphalArch(roadHalfWidth, accentColor) {
+  const g = new THREE.Group();
+  const span = roadHalfWidth * 2 + 4.4;
+  const halfSpan = span * 0.5;
+  const stoneMat = new THREE.MeshStandardMaterial({ color: 0xd8d0c0, flatShading: true, roughness: 0.85 });
+  const trimMat = new THREE.MeshStandardMaterial({ color: 0xb8ae9c, flatShading: true, roughness: 0.8 });
+
+  // Massive stone piers on left and right
+  const pierGeo = new THREE.BoxGeometry(2.6, 8.6, 2.8);
+  const pierL = new THREE.Mesh(pierGeo, stoneMat);
+  pierL.position.set(-halfSpan, 4.3, 0);
+  pierL.castShadow = true;
+  pierL.receiveShadow = true;
+  const pierR = pierL.clone();
+  pierR.position.x = halfSpan;
+
+  // Entablature & cornice spanning across the road
+  const entablature = new THREE.Mesh(new THREE.BoxGeometry(span + 3.4, 2.2, 3.0), stoneMat);
+  entablature.position.set(0, 9.6, 0);
+  entablature.castShadow = true;
+
+  const cornice = new THREE.Mesh(new THREE.BoxGeometry(span + 4.0, 0.45, 3.4), trimMat);
+  cornice.position.set(0, 10.9, 0);
+  cornice.castShadow = true;
+
+  // Classical arch ring framing the highway opening
+  const archRing = new THREE.Mesh(
+    new THREE.TorusGeometry(halfSpan - 1.2, 0.55, 8, 24, Math.PI),
+    trimMat
+  );
+  archRing.position.set(0, 5.2, 1.35);
+  const archRingBack = archRing.clone();
+  archRingBack.position.z = -1.35;
+
+  // Subtle warm accent frieze line
+  const frieze = new THREE.Mesh(
+    new THREE.BoxGeometry(span + 2.8, 0.16, 3.08),
+    new THREE.MeshBasicMaterial({ color: accentColor })
+  );
+  frieze.position.set(0, 8.75, 0);
+  frieze.userData.keepEmissive = true;
+
+  g.add(pierL, pierR, entablature, cornice, archRing, archRingBack, frieze);
+  return g;
+}
+
+export function buildRomanColonnade() {
+  const g = new THREE.Group();
+  const marbleMat = new THREE.MeshStandardMaterial({ color: 0xe6dfd3, flatShading: true, roughness: 0.72 });
+  const baseMat = new THREE.MeshStandardMaterial({ color: 0xc4baa8, flatShading: true, roughness: 0.85 });
+
+  // Stepped stylobate base
+  const stylobate = new THREE.Mesh(new THREE.BoxGeometry(10.5, 0.7, 2.6), baseMat);
+  stylobate.position.y = 0.35;
+  stylobate.receiveShadow = true;
+  g.add(stylobate);
+
+  // 4 fluted-style 10-sided Roman columns
+  for (let i = 0; i < 4; i++) {
+    const cx = -3.6 + i * 2.4;
+    const h = i === 3 ? 4.4 : 6.2; // broken 4th column for ruin feel
+    const col = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.44, h, 10), marbleMat);
+    col.position.set(cx, 0.7 + h * 0.5, 0);
+    col.castShadow = true;
+    col.receiveShadow = true;
+    g.add(col);
+
+    if (i < 3) {
+      const cap = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.35, 1.15), baseMat);
+      cap.position.set(cx, 0.7 + h + 0.17, 0);
+      g.add(cap);
+    }
+  }
+
+  // Architrave beam spanning the 3 intact columns
+  const beam = new THREE.Mesh(new THREE.BoxGeometry(6.8, 0.75, 1.25), marbleMat);
+  beam.position.set(-1.2, 7.62, 0);
+  beam.castShadow = true;
+  g.add(beam);
+
+  const normalized = normalizeAssetToGround(g);
+  attachFoundationPlinth(normalized, 10.5, 2.6, baseMat);
+  return normalized;
+}
+
+export function buildRomanObelisk() {
+  const g = new THREE.Group();
+  const stoneMat = new THREE.MeshStandardMaterial({ color: 0xd4c6b0, flatShading: true, roughness: 0.75 });
+  const ped = new THREE.Mesh(new THREE.BoxGeometry(2.6, 1.6, 2.6), stoneMat);
+  ped.position.y = 0.8;
+  ped.castShadow = true;
+  ped.receiveShadow = true;
+
+  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.85, 9.5, 4), stoneMat);
+  shaft.rotation.y = Math.PI / 4;
+  shaft.position.y = 1.6 + 4.75;
+  shaft.castShadow = true;
+
+  const tip = new THREE.Mesh(new THREE.ConeGeometry(0.64, 1.2, 4), stoneMat);
+  tip.position.y = 1.6 + 9.5 + 0.6;
+  tip.castShadow = true;
+
+  g.add(ped, shaft, tip);
+  const normalized = normalizeAssetToGround(g);
+  attachFoundationPlinth(normalized, 2.6, 2.6, stoneMat);
+  return normalized;
+}
+
+export function buildAqueductSegment() {
+  const g = new THREE.Group();
+  const stoneMat = new THREE.MeshStandardMaterial({ color: 0xc8bca8, flatShading: true, roughness: 0.85 });
+
+  // 4 piers + 3 arches + top aqueduct channel
+  for (let i = 0; i < 4; i++) {
+    const px = -6.0 + i * 4.0;
+    const pier = new THREE.Mesh(new THREE.BoxGeometry(1.1, 7.2, 1.6), stoneMat);
+    pier.position.set(px, 3.6, 0);
+    pier.castShadow = true;
+    pier.receiveShadow = true;
+    g.add(pier);
+  }
+  for (let i = 0; i < 3; i++) {
+    const ax = -4.0 + i * 4.0;
+    const arch = new THREE.Mesh(new THREE.TorusGeometry(1.5, 0.45, 6, 14, Math.PI), stoneMat);
+    arch.position.set(ax, 5.4, 0);
+    arch.castShadow = true;
+    g.add(arch);
+  }
+  const topChannel = new THREE.Mesh(new THREE.BoxGeometry(13.6, 1.4, 1.8), stoneMat);
+  topChannel.position.y = 7.6;
+  topChannel.castShadow = true;
+  g.add(topChannel);
+
+  const normalized = normalizeAssetToGround(g);
+  attachFoundationPlinth(normalized, 13.6, 1.8, stoneMat);
+  return normalized;
+}
+
 export function buildChevronSign(accentColor) {
   const g = new THREE.Group();
   const poleMat = new THREE.MeshStandardMaterial({ color: 0x1e222e, roughness: 0.6 });

@@ -96,10 +96,13 @@ export class SpectacleFactory {
             });
             break;
           case 'chrome':
-            mat = new THREE.MeshStandardMaterial({
+            mat = new THREE.MeshPhysicalMaterial({
               color: c.clone().lerp(new THREE.Color(0xffffff), 0.35),
-              metalness: 0.95,
-              roughness: 0.13,
+              metalness: 0.92,
+              roughness: 0.14,
+              iridescence: 0.78,
+              iridescenceIOR: 1.35,
+              iridescenceThicknessRange: [120, 480],
               envMapIntensity: 1.4
             });
             break;

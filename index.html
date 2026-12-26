@@ -62,8 +62,6 @@
           rgba(255, 255, 255, 0.14) 0deg 0.45deg,
           transparent 0.45deg 5.5deg
         );
-      backdrop-filter: blur(4px);
-      -webkit-backdrop-filter: blur(4px);
       -webkit-mask-image: radial-gradient(circle at center, transparent 48%, rgba(0,0,0,0.95) 95%);
       mask-image: radial-gradient(circle at center, transparent 48%, rgba(0,0,0,0.95) 95%);
       transition: opacity 0.16s ease-out;
@@ -216,10 +214,14 @@
       transition: opacity 0.35s ease, transform 0.35s ease;
     }
 
-    #hud.hud-hidden {
+    #hud.hud-hidden,
+    #score-hud.hud-hidden {
       opacity: 0;
       transform: translateY(14px);
       pointer-events: none;
+    }
+    #score-hud.hud-hidden {
+      transform: translateY(-14px);
     }
 
     .hud-top {
